@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.local
+.DS_Store
+# raw WordPress HTML snapshots from the crawler (re-creatable)
+migration/raw/
+migration/crawl.log
+backend/data/*.db*
+frontend/.next/

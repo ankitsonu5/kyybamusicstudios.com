@@ -1,0 +1,81 @@
+IMPLEMENTED PAYMENT GATEWAY SECURITY PATCH
+
+This describes the code in this package. It is not a plugin or one-line script.
+
+PAYMENT TRUST
+
+* src/payments.mjs sets USD amounts from hours x 5000 cents, not browser totals.
+* Checkout metadata, client_reference_id, amount_total, currency, mode,
+  live/test mode and paid/complete status must match the stored booking.
+* src/app.mjs verifies Stripe-Signature against untouched raw bytes before
+  processing a webhook. Failed verification returns 400. Retryable processing
+  failures return 500 so Stripe can deliver the event again.
+* Server-side reconciliation fetches the current Checkout Session. Neither
+  browser redirect parameters nor client-side payment callbacks confirm bookings.
+* Only hosted Checkout handles card entry. The booking API receives no PAN/CVC.
+* Return URLs use the fixed configured APP_ORIGIN. Redirects are restricted to
+  HTTPS checkout.stripe.com; untrusted provider URLs are not sent to the browser.
+
+CONCURRENCY AND IDEMPOTENCY
+
+* SQLite BEGIN IMMEDIATE wraps booking plus all half-hour occupancy rows.
+  PRIMARY KEY(date, minute) prevents overlapping reservations, including races
+  between separate Node processes on the same local disk.
+* Owner + request UUID is unique. An identical retry returns the same booking;
+  changed details with the same key return a conflict.
+* Original Stripe Checkout parameters and the booking-based idempotency key
+  are persisted before the network call. A timeout retains occupancy and
+  retries the same provider request, rather than inventing another charge.
+* An uncertain creation older than the 20-minute replay window moves to held
+  payment_review and stops consuming the automatic recovery queue.
+* Processed event IDs and booking transitions are committed atomically. Repeated
+  events and different events for one Session cannot duplicate confirmation or
+  the outbox action.
+* Local timers and browser cancellation never release potentially payable
+  inventory. Only provider-verified expired + unpaid state releases it.
+* Paid confirmation requires all reservation blocks still owned by that booking.
+  Unexpected late payment after release enters review, not a false confirmation.
+
+BROWSER AND SERVER
+
+* Random 256-bit owner token in HttpOnly, SameSite=Lax, Path=/ cookie. HTTPS uses
+  Secure and the __Host- prefix. Only a SHA-256 token hash is stored in SQLite.
+* Booking status is scoped to that browser's cookie; guessing a UUID is not
+  enough. Contact details and owner tokens are absent from status responses.
+* Exact-origin and application/json checks protect checkout creation. No wildcard
+  CORS is enabled. The provider webhook uses signature validation separately.
+* Body size limits, bounded strings, date/time validation, prepared SQL and
+  server-side pricing reject malformed/tampered inputs before reservation.
+* Rate limiting protects API and checkout creation. Deployment must configure
+  actual trusted proxies; add WAF/bot controls for the studio's traffic if needed.
+* Helmet supplies CSP, frame-ancestor restrictions, nosniff and referrer policy;
+  HTTPS enables HSTS. Inline script execution is not allowed. Existing dynamic
+  style attributes are allowed to preserve the design's calendar sizing.
+* Uncertain and mismatched payments retain slots and stop offering Checkout
+  continuation. Secrets and contact details are not written to application logs.
+* .env, SQLite data and node_modules are excluded from source delivery/images.
+
+FILES TO REVIEW
+
+src/config.mjs      Fail-closed secrets, mode and canonical origin configuration
+src/validation.mjs  Calendar/contact/body validation
+src/store.mjs       Transactions, occupancy, event ledger and outbox
+src/payments.mjs    Stripe session creation, verification and recovery
+src/app.mjs         Raw webhook, secure cookie, API ownership and headers
+public/app.mjs      Secure Checkout redirect and server-driven confirmation
+
+BOUNDARIES
+
+SQLite requires persistent local storage and this deployment is intended for one
+instance. Multiple service replicas need a shared transactional database and a
+shared rate-limit store. Backups, encryption, patching, deployment access and
+Stripe Dashboard access remain operational responsibilities.
+
+No admin authentication, email sender, CRM/calendar import, automated refund,
+dispute processing, tax determination or legal policy text is supplied. Add
+these through authenticated server-side services according to the studio's
+requirements. Do not add a generic unauthenticated 'cancel/refund' endpoint.
+
+Dependencies are pinned and a lockfile is included. npm audit was checked during
+handoff; the exact result is in TEST-REPORT.txt. Re-run it before release, keep
+packages maintained, and perform a live-account end-to-end acceptance test.

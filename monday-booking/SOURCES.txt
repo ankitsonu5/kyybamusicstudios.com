@@ -1,0 +1,29 @@
+OFFICIAL REFERENCES CHECKED FOR THIS HANDOFF
+
+Stripe hosted Checkout fulfillment and idempotent confirmation:
+https://docs.stripe.com/checkout/fulfillment
+
+Raw webhook signatures, event retries and duplicate delivery:
+https://docs.stripe.com/webhooks
+https://docs.stripe.com/events/manage-webhook-endpoints
+
+Limited inventory and Checkout expiration (30 minutes to24 hours):
+https://docs.stripe.com/payments/checkout/managing-limited-inventory
+
+API idempotency, including provider key retention behavior:
+https://docs.stripe.com/api/idempotent_requests
+
+Wallet availability:
+https://docs.stripe.com/payments/wallets
+
+Testing guidance:
+https://docs.stripe.com/testing
+
+Refund behavior:
+https://docs.stripe.com/refunds
+
+stripe-node SDK release used:
+https://github.com/stripe/stripe-node/releases/tag/v23.2.0
+
+Secrets must be supplied by the studio in the host's environment, not by the
+browser or through this document. Verify current provider guidance at release.

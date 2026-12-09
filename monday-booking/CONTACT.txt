@@ -1,0 +1,19 @@
+KYYBA MUSIC STUDIOS — CONTACT DETAILS
+
+Phone: +1 (404) 623-5439
+Click-to-call URI: tel:+14046235439
+
+112 Centennial Olympic Park Dr SW
+Atlanta, GA 30313
+United States
+
+Both the desktop and mobile “Not sure which plan fits? Talk to our team” links
+open the device's phone dialer using a native tel: link. No web booking code
+places a call automatically. Desktop devices use their configured calling app.
+
+The address is included in the existing booking details and downloadable
+calendar event location. The original landing-page artwork is unchanged.
+
+To update contact details, edit both CTA href/aria-label values in public/index.html,
+the booking intro there, the ICS LOCATION in public/app.mjs, and the public
+studio-contact.json metadata. The historical original-page/ copy is unchanged.

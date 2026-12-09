@@ -1,0 +1,3195 @@
+diff --git a/.dockerignore b/.dockerignore
+new file mode 100644
+index 0000000..a9edf0f
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,8 @@
++node_modules
++.git
++.env
++.env.*
++data
++*.sqlite*
++original-page
++*.patch
+diff --git a/.env.example b/.env.example
+new file mode 100644
+index 0000000..8a39d86
+--- /dev/null
++++ b/.env.example
+@@ -0,0 +1,11 @@
++# Stripe TEST credentials first. Get real values in your Stripe Dashboard.
++STRIPE_SECRET_KEY=sk_test_REPLACE_ME
++STRIPE_WEBHOOK_SECRET=whsec_REPLACE_ME
++STRIPE_LIVE_MODE=false
++# Use your one canonical HTTPS origin in production, without a trailing slash.
++APP_ORIGIN=http://localhost:3000
++PORT=3000
++DATABASE_PATH=./data/bookings.sqlite
++# 0 for direct hosting; set exact trusted proxy hop count only if required.
++TRUST_PROXY_HOPS=0
++NODE_ENV=development
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..2bb491b
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,7 @@
++node_modules/
++.env
++.env.*
++!.env.example
++data/
++*.sqlite*
++coverage/
+diff --git a/API.txt b/API.txt
+new file mode 100644
+index 0000000..1fc099d
+--- /dev/null
++++ b/API.txt
+@@ -0,0 +1,60 @@
++SAME-ORIGIN API CONTRACT
++
++GET /api/bootstrap
++  Sets a random HttpOnly owner cookie when absent.
++  Returns testMode, currency, rate, minHours, maxHours, bookingHorizonDays.
++
++GET /api/availability?date=YYYY-MM-DD&hours=2
++  Returns {date,hours,slots:[{start:540,available:true},...]}
++  Start times are minutes after midnight in America/New_York.
++  Returns no customer data. This is advisory; checkout reserves atomically.
++
++POST /api/checkout
++  Requires the owner cookie, exact APP_ORIGIN Origin header, application/json.
++  Body fields only:
++    date        YYYY-MM-DD, future Atlanta Monday within 365 days
++    start       integer minutes, >=540, multiple of30
++    hours       integer2..8, start+hours*60<=1320
++    name        trimmed1..100 characters
++    email       valid bounded email, <=200 characters
++    notes       optional string<=1000 characters
++    requestId   UUIDv4, reused only for an identical intended request
++  The server calculates price. Browser amount/currency fields are rejected.
++  Response:
++    {bookingId,status,checkoutUrl,total:10000,currency:"usd"}
++  All API totals use integer cents; the example10000 is $100 USD.
++  Redirect to checkoutUrl only after validating its HTTPS Stripe host.
++  Retrying the same requestId and owner returns the original reservation.
++
++GET /api/bookings/:bookingId
++  Requires the same browser owner cookie. Other browsers receive404.
++  Returns {id,date,start,hours,total,currency,status,confirmedAt,checkoutUrl}
++  Status: creating, pending, confirmed, expired, payment_review.
++  The endpoint may reconcile authoritative provider status before returning.
++  Only confirmed means the booking is confirmed. If pending, wait/retry; do not
++  infer success from ?booking= or ?checkout= URL parameters. Browser storage is
++  used only for a booking UUID, never contact information or payment secrets.
++
++POST /api/stripe/webhook
++  For Stripe server-to-server delivery only. Raw JSON body, Stripe-Signature.
++  Handles checkout.session.completed and checkout.session.expired.
++  Event signatures are verified before processing. Event/session duplication is
++  harmless. Cards-only policy excludes delayed methods and async payment flows.
++
++ERRORS
++
++400 invalid input/JSON/signature, 401 owner session absent, 403 wrong origin,
++409 slot/request/verification conflict, 413 oversized request, 415 content type,
++429 rate limited, 503 temporary gateway/service uncertainty.
++
++A gateway error may include bookingId. Check that existing reservation instead
++of generating a new payment request. Its slot remains held until provider state
++is known. payment_review requires staff attention and must not invite repayment.
++
++There are no public booking-list, customer-data, cancellation or refund APIs.
++
++GET /api/requests/:requestId
++  Owner-scoped recovery after a lost checkout response. Returns the same DTO as
++  /api/bookings/:bookingId, or404 when no request belongs to this browser.
++  The browser persists only a request UUID plus SHA-256 payload fingerprint so
++  reloads can recover the same request without storing contact details.
+diff --git a/CONTACT.txt b/CONTACT.txt
+new file mode 100644
+index 0000000..94dad17
+--- /dev/null
++++ b/CONTACT.txt
+@@ -0,0 +1,19 @@
++KYYBA MUSIC STUDIOS — CONTACT DETAILS
++
++Phone: +1 (404) 623-5439
++Click-to-call URI: tel:+14046235439
++
++112 Centennial Olympic Park Dr SW
++Atlanta, GA 30313
++United States
++
++Both the desktop and mobile “Not sure which plan fits? Talk to our team” links
++open the device's phone dialer using a native tel: link. No web booking code
++places a call automatically. Desktop devices use their configured calling app.
++
++The address is included in the existing booking details and downloadable
++calendar event location. The original landing-page artwork is unchanged.
++
++To update contact details, edit both CTA href/aria-label values in public/index.html,
++the booking intro there, the ICS LOCATION in public/app.mjs, and the public
++studio-contact.json metadata. The historical original-page/ copy is unchanged.
+diff --git a/Dockerfile b/Dockerfile
+new file mode 100644
+index 0000000..456d9d3
+--- /dev/null
++++ b/Dockerfile
+@@ -0,0 +1,12 @@
++FROM node:24-bookworm-slim
++WORKDIR /app
++ENV NODE_ENV=production
++COPY package.json package-lock.json ./
++RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
++COPY --chown=node:node public ./public
++COPY --chown=node:node src ./src
++RUN mkdir -p /app/data && chown node:node /app/data
++USER node
++ENV PORT=3000 DATABASE_PATH=/app/data/bookings.sqlite
++EXPOSE 3000
++CMD ["node", "src/server.mjs"]
+diff --git a/README.txt b/README.txt
+index b5f9c1d..5975a84 100644
+--- a/README.txt
++++ b/README.txt
+@@ -1,22 +1,92 @@
+-KYYBA MUSIC STUDIOS — MONDAY MADNESS
++KYYBA — STRIPE PAYMENT & BOOKING DEVELOPER HANDOFF
+ 
+-A faithful interactive adaptation of the supplied booking-page PDF.
++START HERE
+ 
+-No build tools or dependencies are needed. Serve dist/ with any static web
+-server. The HTML, CSS, and JavaScript are editable, and the original artwork
+-is preserved in dist/assets/artwork.webp. Original Open Sauce fonts and their
+-license are bundled locally.
++This package turns the supplied Monday Madness page into an API-backed booking
++and payment flow. The artwork, fonts, colors and layout are retained. Native phone-link styling
++extends the existing CSS without changing the CTA appearance.
++It is a Node.js 24 application, not a static-only page or a Cloudflare Worker.
++The original hosted preview remains a sample. This package must be deployed by
++the website developer with the studio's own Stripe account and credentials.
+ 
+-The calendar offers upcoming Mondays using Atlanta time, two-hour minimum
+-sessions, $50 per hour, month navigation, custom start times, duration and
+-price calculation, contact details, review, local sample booking storage,
+-and a downloadable tentative calendar event.
++WHAT IS INCLUDED
+ 
+-This version uses sample availability and browser-local storage. It does not
+-send booking requests, hold studio times, process payments, or send email.
+-Connect studio availability, reservation storage, and a payment/notification
+-service before using it for real reservations.
++public/                 Original page design with Stripe payment integration
++src/                    Booking API, SQLite store, Stripe Checkout/webhooks
++.env.example            Configuration names and placeholders only
++package-lock.json       Locked production dependencies
++payment-gateway.patch   Apply-able code patch from the original page source
++original-page/          Original static HTML/CSS/JS/assets for reference
++Dockerfile              Optional Node 24 container deployment
++SETUP.txt               Local testing and live deployment instructions
++SECURITY-PATCH.txt      Protections, boundaries and operational decisions
++API.txt                 Endpoint contract for another developer/framework
++TEST-REPORT.txt         Checks actually run and remaining external verification
++SOURCES.txt             Official Stripe references
++CONTACT.txt             Studio phone, address and click-to-call integration
+ 
+-Calendar and pricing domain checks pass (month/year rollover, leap years,
+-Atlanta timezone/DST, duration limits, and session closing time). Browser
+-visual QA was unavailable in this environment.
++BOOKING RULES
++
++Atlanta time (America/New_York), future Mondays only, maximum one year ahead.
++$50 USD/hour, 2–8 whole hours, $100 minimum. Starts on half-hour boundaries
++from 09:00; sessions finish by 22:00. One studio resource is reserved.
++Change these server-side rules if the studio's operations differ.
++
++HOW IT WORKS
++
++1. Page reads server availability and collects session/contact details.
++2. Server validates the input and calculates the amount in integer cents.
++3. A transaction reserves every occupied half-hour before contacting Stripe.
++4. Server creates hosted Stripe Checkout; card details stay with Stripe.
++5. Verified Stripe payment produces one persisted confirmed booking.
++6. The return page displays the server status and offers a confirmed calendar
++   event only after server verification. Opening a success URL is not proof
++   of payment. Pending payments remain pending.
++
++Payments can be verified by the signed webhook and by the server retrieving the
++Checkout Session during reconciliation. Both paths share the same idempotent
++transition and verify the amount, currency, booking reference and payment mode.
++
++QUICK START
++
++Install Node.js 24. In this directory:
++
++  npm ci
++  cp .env.example .env
++
++Enter the studio's Stripe TEST secret key, the webhook signing secret and
++APP_ORIGIN in .env. Follow SETUP.txt to forward webhooks, then:
++
++  npm test
++  npm start
++
++Do not place secret keys in HTML, browser JavaScript, email, or this ZIP.
++Never send card numbers to this booking API.
++
++IMPORTANT LIMITS
++
++The database is the source of availability for this one studio resource.
++Existing reservations from other calendars must be imported/synchronized before
++launch. This handoff does not automatically connect the studio's other systems.
++
++Use one deployed instance with a persistent local disk and backups. Do not use
++SQLite on an ephemeral function filesystem or a shared network drive. For
++multiple replicas, replace this store with a transactional shared database and
++preserve the unique occupancy and idempotency guarantees.
++
++Confirmation is shown on the booking page and stored in the database. An email
++notification outbox is included, but an email sender is not configured. No
++confirmation emails or SMS are sent by this package.
++
++Refunds, disputes, cancellations, applicable taxes and privacy/retention policies
++need the studio's operating decisions. There is no public refund/admin API.
++Use the Stripe Dashboard and an authenticated staff workflow; do not simply
++clear reservations after a refund event.
++
++Only card Checkout and eligible supported wallets are enabled. Delayed payment
++methods are intentionally excluded. Wallet display depends on account, country,
++device and customer eligibility.
++
++No live payment was run: this session did not have merchant credentials. Review
++TEST-REPORT.txt for the exact verification scope. This is implementation code
++and a reviewed security patch, not a claim of independent security certification.
+diff --git a/SECURITY-PATCH.txt b/SECURITY-PATCH.txt
+new file mode 100644
+index 0000000..b96e28b
+--- /dev/null
++++ b/SECURITY-PATCH.txt
+@@ -0,0 +1,81 @@
++IMPLEMENTED PAYMENT GATEWAY SECURITY PATCH
++
++This describes the code in this package. It is not a plugin or one-line script.
++
++PAYMENT TRUST
++
++* src/payments.mjs sets USD amounts from hours x 5000 cents, not browser totals.
++* Checkout metadata, client_reference_id, amount_total, currency, mode,
++  live/test mode and paid/complete status must match the stored booking.
++* src/app.mjs verifies Stripe-Signature against untouched raw bytes before
++  processing a webhook. Failed verification returns 400. Retryable processing
++  failures return 500 so Stripe can deliver the event again.
++* Server-side reconciliation fetches the current Checkout Session. Neither
++  browser redirect parameters nor client-side payment callbacks confirm bookings.
++* Only hosted Checkout handles card entry. The booking API receives no PAN/CVC.
++* Return URLs use the fixed configured APP_ORIGIN. Redirects are restricted to
++  HTTPS checkout.stripe.com; untrusted provider URLs are not sent to the browser.
++
++CONCURRENCY AND IDEMPOTENCY
++
++* SQLite BEGIN IMMEDIATE wraps booking plus all half-hour occupancy rows.
++  PRIMARY KEY(date, minute) prevents overlapping reservations, including races
++  between separate Node processes on the same local disk.
++* Owner + request UUID is unique. An identical retry returns the same booking;
++  changed details with the same key return a conflict.
++* Original Stripe Checkout parameters and the booking-based idempotency key
++  are persisted before the network call. A timeout retains occupancy and
++  retries the same provider request, rather than inventing another charge.
++* An uncertain creation older than the 20-minute replay window moves to held
++  payment_review and stops consuming the automatic recovery queue.
++* Processed event IDs and booking transitions are committed atomically. Repeated
++  events and different events for one Session cannot duplicate confirmation or
++  the outbox action.
++* Local timers and browser cancellation never release potentially payable
++  inventory. Only provider-verified expired + unpaid state releases it.
++* Paid confirmation requires all reservation blocks still owned by that booking.
++  Unexpected late payment after release enters review, not a false confirmation.
++
++BROWSER AND SERVER
++
++* Random 256-bit owner token in HttpOnly, SameSite=Lax, Path=/ cookie. HTTPS uses
++  Secure and the __Host- prefix. Only a SHA-256 token hash is stored in SQLite.
++* Booking status is scoped to that browser's cookie; guessing a UUID is not
++  enough. Contact details and owner tokens are absent from status responses.
++* Exact-origin and application/json checks protect checkout creation. No wildcard
++  CORS is enabled. The provider webhook uses signature validation separately.
++* Body size limits, bounded strings, date/time validation, prepared SQL and
++  server-side pricing reject malformed/tampered inputs before reservation.
++* Rate limiting protects API and checkout creation. Deployment must configure
++  actual trusted proxies; add WAF/bot controls for the studio's traffic if needed.
++* Helmet supplies CSP, frame-ancestor restrictions, nosniff and referrer policy;
++  HTTPS enables HSTS. Inline script execution is not allowed. Existing dynamic
++  style attributes are allowed to preserve the design's calendar sizing.
++* Uncertain and mismatched payments retain slots and stop offering Checkout
++  continuation. Secrets and contact details are not written to application logs.
++* .env, SQLite data and node_modules are excluded from source delivery/images.
++
++FILES TO REVIEW
++
++src/config.mjs      Fail-closed secrets, mode and canonical origin configuration
++src/validation.mjs  Calendar/contact/body validation
++src/store.mjs       Transactions, occupancy, event ledger and outbox
++src/payments.mjs    Stripe session creation, verification and recovery
++src/app.mjs         Raw webhook, secure cookie, API ownership and headers
++public/app.mjs      Secure Checkout redirect and server-driven confirmation
++
++BOUNDARIES
++
++SQLite requires persistent local storage and this deployment is intended for one
++instance. Multiple service replicas need a shared transactional database and a
++shared rate-limit store. Backups, encryption, patching, deployment access and
++Stripe Dashboard access remain operational responsibilities.
++
++No admin authentication, email sender, CRM/calendar import, automated refund,
++dispute processing, tax determination or legal policy text is supplied. Add
++these through authenticated server-side services according to the studio's
++requirements. Do not add a generic unauthenticated 'cancel/refund' endpoint.
++
++Dependencies are pinned and a lockfile is included. npm audit was checked during
++handoff; the exact result is in TEST-REPORT.txt. Re-run it before release, keep
++packages maintained, and perform a live-account end-to-end acceptance test.
+diff --git a/SETUP.txt b/SETUP.txt
+new file mode 100644
+index 0000000..fd753af
+--- /dev/null
++++ b/SETUP.txt
+@@ -0,0 +1,138 @@
++STRIPE SETUP AND DEPLOYMENT
++
++1. LOCAL TEST MODE
++
++Use Node.js 24 and a disposable TEST database.
++
++  npm ci
++  cp .env.example .env
++
++Set these values locally:
++
++  STRIPE_SECRET_KEY=your Stripe TEST secret key
++  STRIPE_WEBHOOK_SECRET=the signing secret for your local webhook listener
++  STRIPE_LIVE_MODE=false
++  APP_ORIGIN=http://localhost:3000
++  PORT=3000
++  DATABASE_PATH=./data/test-bookings.sqlite
++  TRUST_PROXY_HOPS=0
++  NODE_ENV=development
++
++Keep .env outside source control. The example file contains no working keys.
++The server refuses absent, placeholder, mode-mismatched or insecure live config.
++
++Install/use the official Stripe CLI and authenticate your developer account.
++Forward only the two subscribed event types:
++
++  stripe listen --events checkout.session.completed,checkout.session.expired --forward-to localhost:3000/api/stripe/webhook
++
++Copy the listener's whsec_ signing secret into your LOCAL .env and restart the
++Node server. This secret differs from a Dashboard endpoint signing secret.
++
++  npm start
++
++Open http://localhost:3000, choose an available Monday and review the session.
++Continue to Stripe Checkout. Use the test details listed in Stripe's official
++testing documentation (SOURCES.txt); never test with real card data.
++
++Verify a successful payment produces a confirmed booking. Test a declined card,
++3-D Secure, double clicks, a canceled return and repeated webhook delivery.
++Check the CLI listener and Stripe Dashboard to confirm webhook delivery.
++
++2. PRODUCTION
++
++Use the studio's activated merchant account. Deploy this Node application behind
++HTTPS with one canonical domain and one persistent local disk. Run as a
++non-root service account. Set the filesystem permissions to protect the database
++and backups, which contain contact information and Checkout session URLs.
++
++Set a DIFFERENT, empty live database path; do not reuse test-bookings.sqlite:
++
++  STRIPE_SECRET_KEY=the studio's LIVE secret key, injected by the host
++  STRIPE_LIVE_MODE=true
++  APP_ORIGIN=https://the-studio-domain.example
++  DATABASE_PATH=/persistent/private-data/live-bookings.sqlite
++  NODE_ENV=production
++
++Register this exact HTTPS endpoint in the Stripe Dashboard:
++
++  https://the-studio-domain.example/api/stripe/webhook
++
++Subscribe to checkout.session.completed and checkout.session.expired. Use this
++endpoint's signing secret as STRIPE_WEBHOOK_SECRET. Match the endpoint event
++payload API version to the version used by the installed stripe-node SDK.
++Raw request bytes and the Stripe-Signature header must reach Node unchanged;
++no middleware or reverse proxy may parse/re-serialize the webhook body first.
++
++Keep webhook requests accessible to Stripe without website login, browser CSRF
++checks or redirects. Do not put the webhook behind a ChatGPT/private-site gate.
++The signature verifies its authenticity. Keep the booking APIs and website on
++the same origin so the secure owner cookie and exact-origin checks work.
++
++TRUST_PROXY_HOPS defaults to 0. Configure only the actual number of trusted
++reverse-proxy hops. Do not trust arbitrary client X-Forwarded-For headers.
++Restrict direct access around the trusted proxy at the network layer.
++
++Run npm ci and npm test on the deployment target. Use TLS 1.2+ and monitor
++WEBHOOK_RETRY_REQUIRED, RECONCILIATION_PENDING and payment_review states.
++Use the Stripe Dashboard to check delivery failures and retry resolved events.
++
++The optional Dockerfile assumes a persistent volume at /app/data owned by the
++non-root node user (normally UID 1000); inject environment secrets at runtime.
++Do not copy .env into the image. Pin/refresh the base-image digest through your
++normal deployment process. This environment did not build the Docker image.
++
++The previously supplied ChatGPT Site is static. This Node/SQLite server cannot
++run by uploading these files to that static deployment. Use Node hosting with
++a durable disk or adapt the server and database to the chosen platform.
++
++3. RESERVATION RECOVERY AND STAFF OPERATIONS
++
++The server checks pending bookings every minute, 25 at a time. For a manual
++reconciliation pass on the same database/environment:
++
++  npm run reconcile
++
++Creating bookings whose uncertain Stripe request cannot be replayed safely
++within 20 minutes are moved to payment_review with their occupancy retained.
++This prevents unresolved old requests from blocking reconciliation of newer
++payments. It also avoids inventing a new payment after Stripe's idempotency
++window. Staff must check Stripe request logs and the booking UUID in Session
++metadata before resolving these. Do not delete the booking or free the slot
++merely because a request timed out.
++
++A browser cancel return leaves the reservation held. Its normal Checkout Session
++expires after about one hour. Occupancy is released only after an authoritative
++expired AND unpaid Session is verified by webhook/reconciliation.
++
++To expire a KNOWN unpaid open Checkout through authenticated staff access:
++
++  npm run expire -- BOOKING_UUID
++
++This first verifies provider status and refuses confirmed/review bookings.
++It does not refund a payment. Do not expose this staff command as a public API.
++
++For mismatched amount/currency/reference or uncertain payments, inspect the
++booking in private operations and in Stripe. The package fails closed and keeps
++inventory held. Implement a staff-authenticated resolution workflow appropriate
++to the website; none is exposed to anonymous visitors.
++
++The notification_outbox table creates at most one booking_confirmed row per
++booking. Connect an authenticated email worker/provider and record delivery
++idempotently if email confirmation is needed. A row in this table is not proof
++that an email was sent. No sender credentials/provider are included.
++
++Refunds and disputes do not automatically cancel reservations. Adopt the studio's
++cancellation policy, then coordinate payment/refund state with reservation
++changes in authenticated operations. Partial refunds must not free the slot by
++accident. This patch has no customer refund endpoint.
++
++Before launch, reconcile/import all existing studio bookings, set any closures,
++and ensure this database is the authoritative schedule. One studio resource is
++supported. Tax calculation is disabled to preserve the supplied $50/hour total;
++the developer must apply the studio's applicable tax policy on the server and
++update total verification consistently if taxes are required.
++
++Back up SQLite using its online backup facilities or a safe service-stopped
++backup that accounts for WAL files. Test restoration. Encrypt disks/backups as
++appropriate and implement an approved data retention/deletion policy.
+diff --git a/SOURCES.txt b/SOURCES.txt
+new file mode 100644
+index 0000000..dc8a0c9
+--- /dev/null
++++ b/SOURCES.txt
+@@ -0,0 +1,29 @@
++OFFICIAL REFERENCES CHECKED FOR THIS HANDOFF
++
++Stripe hosted Checkout fulfillment and idempotent confirmation:
++https://docs.stripe.com/checkout/fulfillment
++
++Raw webhook signatures, event retries and duplicate delivery:
++https://docs.stripe.com/webhooks
++https://docs.stripe.com/events/manage-webhook-endpoints
++
++Limited inventory and Checkout expiration (30 minutes to24 hours):
++https://docs.stripe.com/payments/checkout/managing-limited-inventory
++
++API idempotency, including provider key retention behavior:
++https://docs.stripe.com/api/idempotent_requests
++
++Wallet availability:
++https://docs.stripe.com/payments/wallets
++
++Testing guidance:
++https://docs.stripe.com/testing
++
++Refund behavior:
++https://docs.stripe.com/refunds
++
++stripe-node SDK release used:
++https://github.com/stripe/stripe-node/releases/tag/v23.2.0
++
++Secrets must be supplied by the studio in the host's environment, not by the
++browser or through this document. Verify current provider guidance at release.
+diff --git a/TEST-REPORT.txt b/TEST-REPORT.txt
+new file mode 100644
+index 0000000..46bdad3
+--- /dev/null
++++ b/TEST-REPORT.txt
+@@ -0,0 +1,46 @@
++KYYBA STRIPE HANDOFF — VERIFICATION SCOPE
++Prepared20 November2026.
++
++AUTOMATED CHECKS
++
++npm test:36 tests/subtests pass:
++  1 configuration test
++  5 real HTTP API integration tests
++  18 payment service tests/subtests
++  12 SQLite store tests
++
++Coverage includes server pricing, origin/CSRF rejection, session ownership,
++UUID request replay and changed-payload conflicts, forged/modified webhook
++signatures, duplicate/out-of-order events, paid confirmation, unpaid expiry,
++timeout recovery after provider acceptance, held manual-review states,
++persistent storage and two independent processes racing for overlapping slots.
++
++HTTP tests use the real Stripe SDK's webhook signature generation/verification,
++real Express routes, and the real SQLite store. Outbound Stripe calls use a
++controlled provider double. No test sends a charge to Stripe.
++
++npm run check: Node syntax checks pass.
++All frontend DOM references and local asset paths checked.
++Original artwork and fonts match the supplied-page source byte for byte.
++CSS adds only native CTA link styling; the original layout is preserved.
++Both call links point to tel:+14046235439. Studio address is included in the
++booking details and calendar location. Link targets were checked without
++placing a telephone call.
++Frontend request-recovery helpers checked for hash-only browser storage and
++stable identities across reloads. Calendar confirmation is server-driven.
++
++npm audit --omit=dev:0 reported vulnerabilities at packaging time.
++The dependency versions and lockfile are pinned. Recheck advisories before live
++release; a clean dependency scan is not a security certification.
++
++NOT VERIFIED HERE
++
++No real Stripe TEST or LIVE Checkout payment, 3-D Secure interaction, live
++webhook endpoint delivery, merchant onboarding, Apple/Google wallet eligibility,
++production HTTPS/reverse proxy, Docker image build, email delivery or external
++studio calendar synchronization was exercised. No merchant credentials were
++provided, and no payment was taken.
++
++Browser visual/end-to-end payment testing was not performed. The developer must
++complete the local Stripe test-mode and production acceptance steps in SETUP.txt.
++The existing hosted landing-page preview has not been converted to live payments.
+diff --git a/README.txt b/original-page/README.txt
+similarity index 100%
+copy from README.txt
+copy to original-page/README.txt
+diff --git a/dist/app.mjs b/original-page/app.mjs
+similarity index 100%
+rename from dist/app.mjs
+rename to original-page/app.mjs
+diff --git a/dist/assets/OpenSauce-LICENSE.txt b/original-page/assets/OpenSauce-LICENSE.txt
+similarity index 100%
+copy from dist/assets/OpenSauce-LICENSE.txt
+copy to original-page/assets/OpenSauce-LICENSE.txt
+diff --git a/dist/assets/OpenSauceOne-Bold.ttf b/original-page/assets/OpenSauceOne-Bold.ttf
+similarity index 100%
+copy from dist/assets/OpenSauceOne-Bold.ttf
+copy to original-page/assets/OpenSauceOne-Bold.ttf
+diff --git a/dist/assets/OpenSauceOne-Regular.ttf b/original-page/assets/OpenSauceOne-Regular.ttf
+similarity index 100%
+copy from dist/assets/OpenSauceOne-Regular.ttf
+copy to original-page/assets/OpenSauceOne-Regular.ttf
+diff --git a/dist/assets/artwork.webp b/original-page/assets/artwork.webp
+similarity index 100%
+copy from dist/assets/artwork.webp
+copy to original-page/assets/artwork.webp
+diff --git a/dist/assets/logo.png b/original-page/assets/logo.png
+similarity index 100%
+copy from dist/assets/logo.png
+copy to original-page/assets/logo.png
+diff --git a/dist/booking-core.mjs b/original-page/booking-core.mjs
+similarity index 100%
+copy from dist/booking-core.mjs
+copy to original-page/booking-core.mjs
+diff --git a/dist/index.html b/original-page/index.html
+similarity index 100%
+copy from dist/index.html
+copy to original-page/index.html
+diff --git a/dist/styles.css b/original-page/styles.css
+similarity index 100%
+copy from dist/styles.css
+copy to original-page/styles.css
+diff --git a/package-lock.json b/package-lock.json
+new file mode 100644
+index 0000000..448842b
+--- /dev/null
++++ b/package-lock.json
+@@ -0,0 +1,960 @@
++{
++  "name": "kyyba-stripe-booking-handoff",
++  "version": "1.0.0",
++  "lockfileVersion": 3,
++  "requires": true,
++  "packages": {
++    "": {
++      "name": "kyyba-stripe-booking-handoff",
++      "version": "1.0.0",
++      "dependencies": {
++        "express": "5.1.0",
++        "express-rate-limit": "8.7.5",
++        "helmet": "8.1.0",
++        "stripe": "23.2.0"
++      },
++      "engines": {
++        "node": ">=24.0.0 <25"
++      }
++    },
++    "node_modules/accepts": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/accepts/-/accepts-2.0.0.tgz",
++      "integrity": "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==",
++      "license": "MIT",
++      "dependencies": {
++        "mime-types": "^3.0.0",
++        "negotiator": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/body-parser": {
++      "version": "2.4.0",
++      "resolved": "https://registry.npmjs.org/body-parser/-/body-parser-2.4.0.tgz",
++      "integrity": "sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==",
++      "license": "MIT",
++      "dependencies": {
++        "bytes": "^3.1.2",
++        "content-type": "^2.1.0",
++        "debug": "^4.4.3",
++        "http-errors": "^2.0.1",
++        "iconv-lite": "^0.7.3",
++        "on-finished": "^2.4.1",
++        "qs": "^6.16.1",
++        "raw-body": "^3.0.2",
++        "type-is": "^2.1.0"
++      },
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/body-parser/node_modules/content-type": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz",
++      "integrity": "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/bytes": {
++      "version": "3.1.2",
++      "resolved": "https://registry.npmjs.org/bytes/-/bytes-3.1.2.tgz",
++      "integrity": "sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/call-bind-apply-helpers": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz",
++      "integrity": "sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "function-bind": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/call-bound": {
++      "version": "1.0.4",
++      "resolved": "https://registry.npmjs.org/call-bound/-/call-bound-1.0.4.tgz",
++      "integrity": "sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.2",
++        "get-intrinsic": "^1.3.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/content-disposition": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/content-disposition/-/content-disposition-1.1.0.tgz",
++      "integrity": "sha512-5jRCH9Z/+DRP7rkvY83B+yGIGX96OYdJmzngqnw2SBSxqCFPd0w2km3s5iawpGX8krnwSGmF0FW5Nhr0Hfai3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/content-type": {
++      "version": "1.0.5",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-1.0.5.tgz",
++      "integrity": "sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/cookie": {
++      "version": "0.7.2",
++      "resolved": "https://registry.npmjs.org/cookie/-/cookie-0.7.2.tgz",
++      "integrity": "sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/cookie-signature": {
++      "version": "1.2.2",
++      "resolved": "https://registry.npmjs.org/cookie-signature/-/cookie-signature-1.2.2.tgz",
++      "integrity": "sha512-D76uU73ulSXrD1UXF4KE2TMxVVwhsnCgfAyTg9k8P6KGZjlXKrOLe4dJQKI3Bxi5wjesZoFXJWElNWBjPZMbhg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.6.0"
++      }
++    },
++    "node_modules/debug": {
++      "version": "4.4.3",
++      "resolved": "https://registry.npmjs.org/debug/-/debug-4.4.3.tgz",
++      "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
++      "license": "MIT",
++      "dependencies": {
++        "ms": "^2.1.3"
++      },
++      "engines": {
++        "node": ">=6.0"
++      },
++      "peerDependenciesMeta": {
++        "supports-color": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/depd": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/depd/-/depd-2.0.0.tgz",
++      "integrity": "sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/dunder-proto": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz",
++      "integrity": "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "gopd": "^1.2.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/ee-first": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/ee-first/-/ee-first-1.1.1.tgz",
++      "integrity": "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==",
++      "license": "MIT"
++    },
++    "node_modules/encodeurl": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmjs.org/encodeurl/-/encodeurl-2.0.3.tgz",
++      "integrity": "sha512-mIteYONiEfc4xWf2F1WXovh1c8npzS00vNeiUPdwFF+QlVJni+gNvpQltLMQhob8rew/bWWc/bGTuUr0EUGt0w==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/es-define-property": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/es-define-property/-/es-define-property-1.0.1.tgz",
++      "integrity": "sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-errors": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/es-errors/-/es-errors-1.3.0.tgz",
++      "integrity": "sha512-Zf5H2Kxt2xjTvbJvP2ZWLEICxA6j+hAmMzIlypy4xcBg1vKVnx89Wy0GbS+kf5cwCVFFzdCFh2XSCFNULS6csw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-object-atoms": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.2.tgz",
++      "integrity": "sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/escape-html": {
++      "version": "1.0.3",
++      "resolved": "https://registry.npmjs.org/escape-html/-/escape-html-1.0.3.tgz",
++      "integrity": "sha512-NiSupZ4OeuGwr68lGIeym/ksIZMJodUGOSCZ/FSnTxcrekbvqrgdUxlJOMpijaKZVjAJrWrGs/6Jy8OMuyj9ow==",
++      "license": "MIT"
++    },
++    "node_modules/etag": {
++      "version": "1.8.1",
++      "resolved": "https://registry.npmjs.org/etag/-/etag-1.8.1.tgz",
++      "integrity": "sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/express": {
++      "version": "5.1.0",
++      "resolved": "https://registry.npmjs.org/express/-/express-5.1.0.tgz",
++      "integrity": "sha512-DT9ck5YIRU+8GYzzU5kT3eHGA5iL+1Zd0EutOmTE9Dtk+Tvuzd23VBU+ec7HPNSTxXYO55gPV/hq4pSBJDjFpA==",
++      "license": "MIT",
++      "dependencies": {
++        "accepts": "^2.0.0",
++        "body-parser": "^2.2.0",
++        "content-disposition": "^1.0.0",
++        "content-type": "^1.0.5",
++        "cookie": "^0.7.1",
++        "cookie-signature": "^1.2.1",
++        "debug": "^4.4.0",
++        "encodeurl": "^2.0.0",
++        "escape-html": "^1.0.3",
++        "etag": "^1.8.1",
++        "finalhandler": "^2.1.0",
++        "fresh": "^2.0.0",
++        "http-errors": "^2.0.0",
++        "merge-descriptors": "^2.0.0",
++        "mime-types": "^3.0.0",
++        "on-finished": "^2.4.1",
++        "once": "^1.4.0",
++        "parseurl": "^1.3.3",
++        "proxy-addr": "^2.0.7",
++        "qs": "^6.14.0",
++        "range-parser": "^1.2.1",
++        "router": "^2.2.0",
++        "send": "^1.1.0",
++        "serve-static": "^2.2.0",
++        "statuses": "^2.0.1",
++        "type-is": "^2.0.1",
++        "vary": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/express-rate-limit": {
++      "version": "8.7.5",
++      "resolved": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.5.tgz",
++      "integrity": "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.3",
++        "ip-address": "^10.2.0"
++      },
++      "engines": {
++        "node": ">= 16"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/express-rate-limit"
++      },
++      "peerDependencies": {
++        "express": ">= 4.11"
++      }
++    },
++    "node_modules/finalhandler": {
++      "version": "2.1.1",
++      "resolved": "https://registry.npmjs.org/finalhandler/-/finalhandler-2.1.1.tgz",
++      "integrity": "sha512-S8KoZgRZN+a5rNwqTxlZZePjT/4cnm0ROV70LedRHZ0p8u9fRID0hJUZQpkKLzro8LfmC8sx23bY6tVNxv8pQA==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.0",
++        "encodeurl": "^2.0.0",
++        "escape-html": "^1.0.3",
++        "on-finished": "^2.4.1",
++        "parseurl": "^1.3.3",
++        "statuses": "^2.0.1"
++      },
++      "engines": {
++        "node": ">= 18.0.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/forwarded": {
++      "version": "0.2.0",
++      "resolved": "https://registry.npmjs.org/forwarded/-/forwarded-0.2.0.tgz",
++      "integrity": "sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/fresh": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/fresh/-/fresh-2.0.0.tgz",
++      "integrity": "sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/function-bind": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz",
++      "integrity": "sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/get-intrinsic": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz",
++      "integrity": "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.2",
++        "es-define-property": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.1.1",
++        "function-bind": "^1.1.2",
++        "get-proto": "^1.0.1",
++        "gopd": "^1.2.0",
++        "has-symbols": "^1.1.0",
++        "hasown": "^2.0.2",
++        "math-intrinsics": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/get-proto": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/get-proto/-/get-proto-1.0.1.tgz",
++      "integrity": "sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==",
++      "license": "MIT",
++      "dependencies": {
++        "dunder-proto": "^1.0.1",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/gopd": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz",
++      "integrity": "sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/has-symbols": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/has-symbols/-/has-symbols-1.1.0.tgz",
++      "integrity": "sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/hasown": {
++      "version": "2.0.4",
++      "resolved": "https://registry.npmjs.org/hasown/-/hasown-2.0.4.tgz",
++      "integrity": "sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==",
++      "license": "MIT",
++      "dependencies": {
++        "function-bind": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/helmet": {
++      "version": "8.1.0",
++      "resolved": "https://registry.npmjs.org/helmet/-/helmet-8.1.0.tgz",
++      "integrity": "sha512-jOiHyAZsmnr8LqoPGmCjYAaiuWwjAPLgY8ZX2XrmHawt99/u1y6RgrZMTeoPfpUbV96HOalYgz1qzkRbw54Pmg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18.0.0"
++      }
++    },
++    "node_modules/http-errors": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/http-errors/-/http-errors-2.0.1.tgz",
++      "integrity": "sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==",
++      "license": "MIT",
++      "dependencies": {
++        "depd": "~2.0.0",
++        "inherits": "~2.0.4",
++        "setprototypeof": "~1.2.0",
++        "statuses": "~2.0.2",
++        "toidentifier": "~1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/iconv-lite": {
++      "version": "0.7.3",
++      "resolved": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.7.3.tgz",
++      "integrity": "sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==",
++      "license": "MIT",
++      "dependencies": {
++        "safer-buffer": ">= 2.1.2 < 3.0.0"
++      },
++      "engines": {
++        "node": ">=0.10.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/inherits": {
++      "version": "2.0.4",
++      "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
++      "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==",
++      "license": "ISC"
++    },
++    "node_modules/ip-address": {
++      "version": "10.7.6",
++      "resolved": "https://registry.npmjs.org/ip-address/-/ip-address-10.7.6.tgz",
++      "integrity": "sha512-00LYkM6byILa9eQIx6qoaXCM40xTLd56AZ4vyaPW3YTyb49VZYPo5xsiAq4tuQ54GH4R7gVdYScJ1B7B77PuTg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 12"
++      }
++    },
++    "node_modules/ipaddr.js": {
++      "version": "1.9.1",
++      "resolved": "https://registry.npmjs.org/ipaddr.js/-/ipaddr.js-1.9.1.tgz",
++      "integrity": "sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.10"
++      }
++    },
++    "node_modules/is-promise": {
++      "version": "4.0.0",
++      "resolved": "https://registry.npmjs.org/is-promise/-/is-promise-4.0.0.tgz",
++      "integrity": "sha512-hvpoI6korhJMnej285dSg6nu1+e6uxs7zG3BYAm5byqDsgJNWwxzM6z6iZiAgQR4TJ30JmBTOwqZUw3WlyH3AQ==",
++      "license": "MIT"
++    },
++    "node_modules/math-intrinsics": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/math-intrinsics/-/math-intrinsics-1.1.0.tgz",
++      "integrity": "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/media-typer": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/media-typer/-/media-typer-1.1.1.tgz",
++      "integrity": "sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/merge-descriptors": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/merge-descriptors/-/merge-descriptors-2.0.0.tgz",
++      "integrity": "sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/mime-db": {
++      "version": "1.54.0",
++      "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.54.0.tgz",
++      "integrity": "sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/mime-types": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/mime-types/-/mime-types-3.0.2.tgz",
++      "integrity": "sha512-Lbgzdk0h4juoQ9fCKXW4by0UJqj+nOOrI9MJ1sSj4nI8aI2eo1qmvQEie4VD1glsS250n15LsWsYtCugiStS5A==",
++      "license": "MIT",
++      "dependencies": {
++        "mime-db": "^1.54.0"
++      },
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/ms": {
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
++      "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
++      "license": "MIT"
++    },
++    "node_modules/negotiator": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/negotiator/-/negotiator-1.1.0.tgz",
++      "integrity": "sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==",
++      "license": "MIT",
++      "dependencies": {
++        "content-type": "^2.1.0"
++      },
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/negotiator/node_modules/content-type": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz",
++      "integrity": "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/object-inspect": {
++      "version": "1.14.0",
++      "resolved": "https://registry.npmjs.org/object-inspect/-/object-inspect-1.14.0.tgz",
++      "integrity": "sha512-IVgHNlp/jwQX271+Xzoq9LZNTWXxZK+cEOrGBOBxXNbn7fapnZ+Ts6TVMgNOuAezwG2wdtnMX97tTPK6VEnuOQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/on-finished": {
++      "version": "2.4.2",
++      "resolved": "https://registry.npmjs.org/on-finished/-/on-finished-2.4.2.tgz",
++      "integrity": "sha512-ATWUv387i+nLD49EiDoOft5scf32Vsdz3ktrQJG9bi7jRFmaXTssvyvj1EmeKVVgvesbqUtvQQvaS2TpTukAZQ==",
++      "license": "MIT",
++      "dependencies": {
++        "ee-first": "1.1.1"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/once": {
++      "version": "1.4.0",
++      "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
++      "integrity": "sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==",
++      "license": "ISC",
++      "dependencies": {
++        "wrappy": "1"
++      }
++    },
++    "node_modules/parseurl": {
++      "version": "1.3.3",
++      "resolved": "https://registry.npmjs.org/parseurl/-/parseurl-1.3.3.tgz",
++      "integrity": "sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/path-to-regexp": {
++      "version": "8.4.2",
++      "resolved": "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-8.4.2.tgz",
++      "integrity": "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==",
++      "license": "MIT",
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/proxy-addr": {
++      "version": "2.0.8",
++      "resolved": "https://registry.npmjs.org/proxy-addr/-/proxy-addr-2.0.8.tgz",
++      "integrity": "sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==",
++      "license": "MIT",
++      "dependencies": {
++        "forwarded": "0.2.0",
++        "ipaddr.js": "1.9.1"
++      },
++      "engines": {
++        "node": ">= 0.10"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/qs": {
++      "version": "6.17.1",
++      "resolved": "https://registry.npmjs.org/qs/-/qs-6.17.1.tgz",
++      "integrity": "sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==",
++      "license": "BSD-3-Clause",
++      "dependencies": {
++        "es-define-property": "^1.0.1",
++        "side-channel": "^1.1.1"
++      },
++      "engines": {
++        "node": ">=0.6"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/range-parser": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/range-parser/-/range-parser-1.3.0.tgz",
++      "integrity": "sha512-hek2mFQpPuI4E1BBKrSto+BU3e3x4xuarsbiwr3+lf7p44juvFMV0XFWQAP3xUyqXA4RrXLIoaSUGbSt056ZMw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/raw-body": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/raw-body/-/raw-body-3.0.2.tgz",
++      "integrity": "sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==",
++      "license": "MIT",
++      "dependencies": {
++        "bytes": "~3.1.2",
++        "http-errors": "~2.0.1",
++        "iconv-lite": "~0.7.0",
++        "unpipe": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.10"
++      }
++    },
++    "node_modules/router": {
++      "version": "2.3.0",
++      "resolved": "https://registry.npmjs.org/router/-/router-2.3.0.tgz",
++      "integrity": "sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.0",
++        "depd": "^2.0.0",
++        "is-promise": "^4.0.0",
++        "parseurl": "^1.3.3",
++        "path-to-regexp": "^8.0.0"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/safer-buffer": {
++      "version": "2.1.2",
++      "resolved": "https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz",
++      "integrity": "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==",
++      "license": "MIT"
++    },
++    "node_modules/send": {
++      "version": "1.2.1",
++      "resolved": "https://registry.npmjs.org/send/-/send-1.2.1.tgz",
++      "integrity": "sha512-1gnZf7DFcoIcajTjTwjwuDjzuz4PPcY2StKPlsGAQ1+YH20IRVrBaXSWmdjowTJ6u8Rc01PoYOGHXfP1mYcZNQ==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.3",
++        "encodeurl": "^2.0.0",
++        "escape-html": "^1.0.3",
++        "etag": "^1.8.1",
++        "fresh": "^2.0.0",
++        "http-errors": "^2.0.1",
++        "mime-types": "^3.0.2",
++        "ms": "^2.1.3",
++        "on-finished": "^2.4.1",
++        "range-parser": "^1.2.1",
++        "statuses": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/serve-static": {
++      "version": "2.2.1",
++      "resolved": "https://registry.npmjs.org/serve-static/-/serve-static-2.2.1.tgz",
++      "integrity": "sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw==",
++      "license": "MIT",
++      "dependencies": {
++        "encodeurl": "^2.0.0",
++        "escape-html": "^1.0.3",
++        "parseurl": "^1.3.3",
++        "send": "^1.2.0"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/setprototypeof": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/setprototypeof/-/setprototypeof-1.2.0.tgz",
++      "integrity": "sha512-E5LDX7Wrp85Kil5bhZv46j8jOeboKq5JMmYM3gVGdGH8xFpPWXUMsNrlODCrkoxMEeNi/XZIwuRvY4XNwYMJpw==",
++      "license": "ISC"
++    },
++    "node_modules/side-channel": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/side-channel/-/side-channel-1.1.1.tgz",
++      "integrity": "sha512-6x6dK6zJdpTzF4sQeNYxwtvBzf6Eg4GtlesS94HOvTudUeyK2WXAaIfmDgsyslYrRBeFIlsi54AYsFGUuhmvrQ==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "object-inspect": "^1.13.4",
++        "side-channel-list": "^1.0.1",
++        "side-channel-map": "^1.0.1",
++        "side-channel-weakmap": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-list": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/side-channel-list/-/side-channel-list-1.0.1.tgz",
++      "integrity": "sha512-mjn/0bi/oUURjc5Xl7IaWi/OJJJumuoJFQJfDDyO46+hBWsfaVM65TBHq2eoZBhzl9EchxOijpkbRC8SVBQU0w==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "object-inspect": "^1.13.4"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-map": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/side-channel-map/-/side-channel-map-1.0.1.tgz",
++      "integrity": "sha512-VCjCNfgMsby3tTdo02nbjtM/ewra6jPHmpThenkTYh8pG9ucZ/1P8So4u4FGBek/BjpOVsDCMoLA/iuBKIFXRA==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.5",
++        "object-inspect": "^1.13.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-weakmap": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/side-channel-weakmap/-/side-channel-weakmap-1.0.2.tgz",
++      "integrity": "sha512-WPS/HvHQTYnHisLo9McqBHOJk2FkHO/tlpvldyrnem4aeQp4hai3gythswg6p01oSoTl58rcpiFAjF2br2Ak2A==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.5",
++        "object-inspect": "^1.13.3",
++        "side-channel-map": "^1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/statuses": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmjs.org/statuses/-/statuses-2.0.2.tgz",
++      "integrity": "sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/stripe": {
++      "version": "23.2.0",
++      "resolved": "https://registry.npmjs.org/stripe/-/stripe-23.2.0.tgz",
++      "integrity": "sha512-0W0J4yA9qFO2rnF61v8Y62OiO2SmAR+Cv04VJaFUMpCxiq8lG5bxEYbeSMSpMDR9ofFZGd+Z/iUIgSFbOolmUw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=20"
++      },
++      "peerDependencies": {
++        "@types/node": ">=20"
++      },
++      "peerDependenciesMeta": {
++        "@types/node": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/toidentifier": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/toidentifier/-/toidentifier-1.0.1.tgz",
++      "integrity": "sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.6"
++      }
++    },
++    "node_modules/type-is": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/type-is/-/type-is-2.1.0.tgz",
++      "integrity": "sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==",
++      "license": "MIT",
++      "dependencies": {
++        "content-type": "^2.0.0",
++        "media-typer": "^1.1.0",
++        "mime-types": "^3.0.0"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/type-is/node_modules/content-type": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz",
++      "integrity": "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/unpipe": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/unpipe/-/unpipe-1.0.0.tgz",
++      "integrity": "sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/vary": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/vary/-/vary-1.1.2.tgz",
++      "integrity": "sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/wrappy": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
++      "integrity": "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==",
++      "license": "ISC"
++    }
++  }
++}
+diff --git a/package.json b/package.json
+new file mode 100644
+index 0000000..db266b4
+--- /dev/null
++++ b/package.json
+@@ -0,0 +1,22 @@
++{
++  "name": "kyyba-stripe-booking-handoff",
++  "version": "1.0.0",
++  "private": true,
++  "type": "module",
++  "engines": {
++    "node": ">=24.0.0 <25"
++  },
++  "scripts": {
++    "start": "node --env-file-if-exists=.env src/server.mjs",
++    "test": "node test/run.mjs",
++    "reconcile": "node --env-file-if-exists=.env src/reconcile.mjs",
++    "check": "node --check src/server.mjs && node --check public/app.mjs",
++    "expire": "node --env-file-if-exists=.env src/expire.mjs"
++  },
++  "dependencies": {
++    "express": "5.1.0",
++    "express-rate-limit": "8.7.5",
++    "helmet": "8.1.0",
++    "stripe": "23.2.0"
++  }
++}
+diff --git a/public/app.mjs b/public/app.mjs
+new file mode 100644
+index 0000000..95f23a5
+--- /dev/null
++++ b/public/app.mjs
+@@ -0,0 +1,124 @@
++import {todayInAtlanta,parseDate,isBookable,nextMonday,monthCells,timeLabel,sessionEnd,price,formatLongDate} from './booking-core.mjs';
++
++const $ = id => document.getElementById(id);
++const shortDate = key => new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(parseDate(key));
++const money = amount => `$${amount}`;
++const state = {today:todayInAtlanta(),date:nextMonday(),start:780,hours:2,custom:false,booking:null,ready:false,availability:null,availabilityKey:null,loading:false,submitting:false,requestId:null,requestPayload:null};
++const first = parseDate(state.date); state.year=first.getUTCFullYear();state.month=first.getUTCMonth();
++const times=[540,630,780,870];
++const availabilityCache=new Map(), pendingAvailability=new Map();
++let toastTimer,previousFocus,availabilityVersion=0,pollTimer,pollDeadline=0,checking=false,bootstrapPromise;
++const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
++function notify(message){$('toast').textContent=message;$('toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('visible'),4500)}
++function rangeLabel(start=state.start,hours=state.hours){return `${timeLabel(start)} – ${timeLabel(sessionEnd(start,hours))}`}
++function rememberBooking(id){try{sessionStorage.setItem('kyyba-booking-reference',id)}catch{}}
++function forgetBooking(){try{sessionStorage.removeItem('kyyba-booking-reference')}catch{}}
++function lastBooking(){try{return sessionStorage.getItem('kyyba-booking-reference')}catch{return null}}
++const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++function storedIntent(){try{const intent=JSON.parse(sessionStorage.getItem('kyyba-checkout-intent'));return intent&&UUID.test(intent.requestId)&&/^[0-9a-f]{64}$/.test(intent.fingerprint)?intent:null}catch{return null}}
++function clearIntent(){state.requestId=null;state.requestPayload=null;try{sessionStorage.removeItem('kyyba-checkout-intent')}catch{}}
++async function checkoutIntent(payload){
++ const canonical=JSON.stringify(Object.fromEntries(Object.keys(payload).sort().map(key=>[key,payload[key]])));
++ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical));const fingerprint=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
++ const saved=storedIntent();if(state.requestPayload!==fingerprint){state.requestPayload=fingerprint;state.requestId=saved?.fingerprint===fingerprint?saved.requestId:crypto.randomUUID();forgetBooking();const page=new URL(location.href);page.searchParams.delete('booking');page.searchParams.delete('checkout');history.replaceState(null,'',page.pathname+page.search+page.hash)}
++ const intent={requestId:state.requestId,fingerprint};try{sessionStorage.setItem('kyyba-checkout-intent',JSON.stringify(intent))}catch{}return intent.requestId;
++}
++async function recoverIntent(){const intent=storedIntent();if(!intent)return null;try{const booking=await api(`/api/requests/${encodeURIComponent(intent.requestId)}`);if(!booking||!UUID.test(booking.id))return null;rememberBooking(booking.id);return booking}catch(error){if(error.status!==404)throw error;return null}}
++
++async function api(path,options={}){
++ const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),12000);
++ try{const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options,signal:controller.signal});const body=await response.json().catch(()=>({}));if(!response.ok){const error=new Error(body.message||'The booking service is unavailable. Please try again.');error.code=body.error;error.status=response.status;error.bookingId=body.bookingId;throw error}return body}
++ catch(error){if(error.name==='AbortError')throw new Error('The booking service took too long to respond. Please try again.');throw error}finally{clearTimeout(timeout)}
++}
++async function bootstrap(){
++ if(state.ready)return;if(bootstrapPromise)return bootstrapPromise;
++ bootstrapPromise=api('/api/bootstrap').then(config=>{state.ready=true;document.querySelector('.preview-badge').textContent=config.testMode?'TEST PAYMENT':'SECURE PAYMENT'}).catch(error=>{state.ready=false;throw error}).finally(()=>{bootstrapPromise=null});return bootstrapPromise;
++}
++function selectionKey(date=state.date,hours=state.hours){return `${date}|${hours}`}
++function slotAvailable(start=state.start){return state.ready&&!state.loading&&state.availabilityKey===selectionKey()&&state.availability?.some(slot=>slot.start===start&&slot.available)===true}
++function updatePaymentControls(){const allowed=slotAvailable()&&!state.submitting;$('apply').disabled=!allowed;$('save-booking').disabled=!allowed;const submit=$('booking-form').querySelector('[type="submit"]');submit.disabled=!allowed}
++function renderCalendar(animate=false){
++ state.today=todayInAtlanta();const cells=monthCells(state.year,state.month,state.today);
++ $('month-heading').textContent=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(state.year,state.month,1))).replace(' ', ', ');
++ const focusedDate=document.activeElement?.dataset?.date;const grid=$('days');grid.replaceChildren();grid.style.setProperty('--rows',cells.length/7);
++ for(const cell of cells){const cached=availabilityCache.get(selectionKey(cell.key,2));const knownAvailable=cached?.some(slot=>slot.available);const available=cell.bookable&&knownAvailable!==false;const b=document.createElement('button');b.type='button';b.className='day';b.textContent=cell.day;b.dataset.date=cell.key;b.disabled=!available;b.setAttribute('aria-label',`${formatLongDate(cell.key)}${available?(knownAvailable?', available Monday':', check Monday availability'):', unavailable'}`);b.setAttribute('aria-pressed',String(cell.key===state.date));if(!cell.inMonth)b.classList.add('outside');if(cell.key===state.today)b.classList.add('today-marker');if(available){b.classList.add('available');if(knownAvailable){const dot=document.createElement('i');dot.className='availability-dot';dot.setAttribute('aria-hidden','true');b.append(dot)}b.addEventListener('click',()=>selectDate(cell.key))}if(cell.key===state.date)b.classList.add('selected');grid.append(b)}
++ $('selected-date').textContent=`Selected: ${shortDate(state.date)}`;
++ $('previous').disabled=state.year===Number(state.today.slice(0,4))&&state.month===Number(state.today.slice(5,7))-1;$('previous').style.opacity=$('previous').disabled?'.3':'1';
++ if(focusedDate)grid.querySelector(`[data-date="${focusedDate}"]:not(:disabled)`)?.focus({preventScroll:true});if(animate){grid.classList.remove('month-enter');void grid.offsetWidth;grid.classList.add('month-enter')}
++}
++function renderTimes(){
++ const focusedStart=document.activeElement?.dataset?.start;$('time-heading').textContent=formatLongDate(state.date);$('time-slots').replaceChildren();
++ for(const start of times){const b=document.createElement('button');b.type='button';b.className='time-slot';b.dataset.start=start;let valid=true;try{b.textContent=rangeLabel(start,state.hours)}catch{b.textContent=timeLabel(start);valid=false}b.disabled=!valid||!state.availability?.some(slot=>slot.start===start&&slot.available)||state.loading;b.setAttribute('aria-pressed',String(!state.custom&&state.start===start));if(!state.custom&&state.start===start)b.classList.add('active');b.addEventListener('click',()=>{state.start=start;state.custom=false;$('custom-fields').hidden=true;$('custom-toggle').setAttribute('aria-expanded','false');renderTimes();updateSummary()});$('time-slots').append(b)}
++ $('time-popover').hidden=false;$('custom-toggle').classList.toggle('active',state.custom);updatePaymentControls();if(focusedStart)$('time-slots').querySelector(`[data-start="${focusedStart}"]:not(:disabled)`)?.focus({preventScroll:true});
++}
++async function fetchAvailability(date,hours,{fresh=false}={}){
++ const key=selectionKey(date,hours);if(!fresh&&availabilityCache.has(key))return availabilityCache.get(key);if(pendingAvailability.has(key))return pendingAvailability.get(key);
++ const promise=api(`/api/availability?date=${encodeURIComponent(date)}&hours=${hours}`).then(data=>{if(!Array.isArray(data.slots))throw new Error('Availability could not be verified.');availabilityCache.set(key,data.slots);return data.slots}).finally(()=>pendingAvailability.delete(key));pendingAvailability.set(key,promise);return promise;
++}
++async function refreshAvailability({fresh=true,announce=true}={}){
++ const version=++availabilityVersion,date=state.date,hours=state.hours;state.loading=true;state.availability=null;state.availabilityKey=null;renderTimes();$('availability-status').classList.add('sr-only');$('availability-status').textContent='Checking session availability.';
++ try{await bootstrap();const slots=await fetchAvailability(date,hours,{fresh});if(version!==availabilityVersion)return false;state.availability=slots;state.availabilityKey=selectionKey(date,hours);state.loading=false;renderTimes();renderCalendar();const available=slotAvailable();$('availability-status').textContent=available?'Selected session is currently available.': 'This time is unavailable for the selected duration. Choose another time.';if(!available&&announce)notify('This time is unavailable for that duration. Choose another start time.');return available}
++ catch(error){if(version!==availabilityVersion)return false;state.loading=false;state.availability=null;state.availabilityKey=null;renderTimes();$('availability-status').classList.remove('sr-only');$('availability-status').classList.add('preview-note');$('availability-status').textContent=error.message+' Choose a Monday to retry.';if(announce)notify(error.message);return false}
++}
++async function loadMonthAvailability(){
++ const year=state.year,month=state.month;await Promise.allSettled(monthCells(year,month,state.today).filter(cell=>cell.bookable).map(async cell=>{await fetchAvailability(cell.key,2);if(year===state.year&&month===state.month)renderCalendar()}));
++}
++function selectDate(key){if(!isBookable(key,todayInAtlanta())){notify('Please choose an upcoming Monday.');return}state.date=key;renderCalendar();refreshAvailability();$('time-popover').animate([{opacity:.45,transform:'translateY(5px)'},{opacity:1,transform:'translateY(0)'}],{duration:reducedMotion()?0:220,easing:'ease-out'});if(innerWidth<=900)$('time-popover').scrollIntoView({behavior:reducedMotion()?'auto':'smooth',block:'nearest'})}
++function moveMonth(delta){const d=new Date(Date.UTC(state.year,state.month+delta,1));state.year=d.getUTCFullYear();state.month=d.getUTCMonth();renderCalendar(true);if(state.ready)loadMonthAvailability()}
++async function nextAvailable(){
++ try{await bootstrap();let candidate=nextMonday(todayInAtlanta()),chosen=null;for(let week=0;week<52;week++){const slots=await fetchAvailability(candidate,state.hours,{fresh:true});const available=slots.filter(slot=>slot.available);if(available.length){chosen={date:candidate,slots:available};break}candidate=nextMonday(candidate)}if(!chosen){notify('No sessions are available in the current booking window.');return}state.date=chosen.date;if(!chosen.slots.some(slot=>slot.start===state.start))state.start=chosen.slots[0].start;state.custom=!times.includes(state.start);$('custom-fields').hidden=!state.custom;$('custom-toggle').setAttribute('aria-expanded',String(state.custom));if(state.custom)$('custom-start').value=`${String(Math.floor(state.start/60)).padStart(2,'0')}:${String(state.start%60).padStart(2,'0')}`;const d=parseDate(state.date);state.year=d.getUTCFullYear();state.month=d.getUTCMonth();renderCalendar(true);await refreshAvailability({fresh:false});loadMonthAvailability();const cal=document.querySelector('.calendar');cal.classList.remove('attention');void cal.offsetWidth;cal.classList.add('attention');cal.scrollIntoView({block:'center',behavior:reducedMotion()?'auto':'smooth'});$('days').querySelector('.selected')?.focus({preventScroll:true})}catch(error){notify(error.message)}
++}
++$('previous').addEventListener('click',()=>moveMonth(-1));$('next').addEventListener('click',()=>moveMonth(1));$('today').addEventListener('click',()=>{const d=parseDate(todayInAtlanta());state.year=d.getUTCFullYear();state.month=d.getUTCMonth();renderCalendar(true);if(state.ready)loadMonthAvailability()});
++for(const id of ['add','check-availability','mobile-availability'])$(id).addEventListener('click',nextAvailable);
++$('cancel-time').addEventListener('click',()=>{$('time-popover').hidden=true;document.querySelector('#days .selected')?.focus();notify('Choose a Monday to see session times.')});
++$('custom-toggle').addEventListener('click',()=>{const open=$('custom-fields').hidden;$('custom-fields').hidden=!open;$('custom-toggle').setAttribute('aria-expanded',String(open));if(open){state.custom=true;updateCustom();$('custom-start').focus()}else{state.custom=false;state.start=780;renderTimes()}});
++function updateCustom(){const value=$('custom-start').value;const [h,m]=value.split(':').map(Number);const n=h*60+m;try{sessionEnd(n,state.hours);if(!value)throw new RangeError();state.start=n;const allowed=slotAvailable(n);$('custom-error').textContent=allowed?'':state.loading?'Checking availability…':'This start time is unavailable for the selected duration.';renderTimes();updateSummary();return allowed}catch{$('custom-error').textContent='Choose a half-hour start after 9 AM that finishes by 10 PM.';$('apply').disabled=true;$('save-booking').disabled=true;return false}}
++$('custom-start').addEventListener('input',updateCustom);
++function updateSummary(){
++ $('summary-date').textContent=formatLongDate(state.date);let range='Choose an available start time';try{range=rangeLabel()}catch{}$('summary-time').textContent=`${range} · Atlanta time`;$('duration-output').textContent=`${state.hours} hours`;$('total').replaceChildren(document.createTextNode(money(price(state.hours))));const usd=document.createElement('span');usd.textContent='USD';$('total').append(usd);$('less').disabled=state.hours<=2;$('more').disabled=state.hours>=8||state.start+(state.hours+1)*60>1320;updatePaymentControls();
++}
++function step(name){for(const n of ['details','review','payment','success'])$(`${n}-step`).hidden=n!==name;for(const [id,n] of [['step-one','details'],['step-two','review'],['step-three',name==='success'?'success':'payment']])$(id).classList.toggle('active',name===n);$('booking-dialog').scrollTop=0}
++function showDialog(){if(!$('booking-dialog').open){previousFocus=document.activeElement;$('booking-dialog').showModal()}}
++async function openBooking(){if(!isBookable(state.date,todayInAtlanta())){nextAvailable();return}if(!await refreshAvailability({fresh:true}))return;if(state.custom&&!updateCustom())return;updateSummary();step('details');showDialog();$('edit-date').focus()}
++$('apply').addEventListener('click',openBooking);
++async function changeHours(delta){if(state.submitting)return;const hours=state.hours+delta;if(hours<2||hours>8||state.start+hours*60>1320)return;state.hours=hours;updateSummary();await refreshAvailability();updateSummary()}
++$('less').addEventListener('click',()=>changeHours(-1));$('more').addEventListener('click',()=>changeHours(1));
++function stopPolling(){clearTimeout(pollTimer);pollTimer=null}
++function closeBooking(){stopPolling();$('booking-dialog').close();previousFocus?.focus()}
++for(const id of ['close-dialog','done','payment-done'])$(id).addEventListener('click',closeBooking);$('booking-dialog').addEventListener('close',stopPolling);
++$('edit-date').addEventListener('click',()=>{closeBooking();document.querySelector('#days .selected')?.focus();notify('Choose a different Monday or start time.')});
++function addReview(label,value){const dt=document.createElement('dt');dt.textContent=label;const dd=document.createElement('dd');dd.textContent=value;$('review-list').append(dt,dd)}
++$('booking-form').addEventListener('submit',async event=>{event.preventDefault();if(!$('booking-form').reportValidity())return;if(!$('guest-name').value.trim()){$('guest-name').setCustomValidity('Enter your name.');$('guest-name').reportValidity();return}if(!isBookable(state.date,todayInAtlanta())){closeBooking();nextAvailable();return}if(!await refreshAvailability({fresh:true}))return;$('review-list').replaceChildren();addReview('Session','Monday Madness');addReview('Date',formatLongDate(state.date));addReview('Time',`${rangeLabel()} · Atlanta`);addReview('Duration',`${state.hours} hours · engineer support`);addReview('Name',$('guest-name').value.trim());addReview('Email',$('guest-email').value.trim());if($('guest-notes').value.trim())addReview('Notes',$('guest-notes').value.trim());$('review-total').textContent=`${money(price(state.hours))} USD`;step('review');$('save-booking').focus()});
++$('guest-name').addEventListener('input',()=>$('guest-name').setCustomValidity(''));
++$('back-details').addEventListener('click',()=>{step('details');$('guest-name').focus()});
++function checkoutRedirect(value){const url=new URL(value);if(url.origin!=='https://checkout.stripe.com'||url.username||url.password)throw new Error('The payment destination could not be verified.');location.assign(url.href)}
++$('save-booking').addEventListener('click',async()=>{
++ if(state.submitting||!slotAvailable())return;state.submitting=true;updatePaymentControls();
++ const payload={date:state.date,start:state.start,hours:state.hours,name:$('guest-name').value.trim(),email:$('guest-email').value.trim(),notes:$('guest-notes').value.trim()};
++ try{await bootstrap();await checkoutIntent(payload);const result=await api('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,requestId:state.requestId})});rememberBooking(result.bookingId);if(result.status==='confirmed'){await checkBooking(result.bookingId,{restart:true});return}if(!result.checkoutUrl){await checkBooking(result.bookingId,{restart:true});return}checkoutRedirect(result.checkoutUrl)}
++ catch(error){if(error.bookingId){rememberBooking(error.bookingId);await checkBooking(error.bookingId,{restart:true});return}if(!error.status||error.status>=500){try{const recovered=await recoverIntent();if(recovered){await checkBooking(recovered.id,{restart:true});return}}catch{}}notify(error.message);if(error.status===409)await refreshAvailability({fresh:true})}
++ finally{state.submitting=false;updatePaymentControls()}
++});
++function showBooking(booking){
++ state.booking=booking;showDialog();$('payment-reference').textContent=booking.id;$('payment-session').textContent=`${formatLongDate(booking.date)} · ${rangeLabel(booking.start,booking.hours)}`;
++ if(booking.status==='confirmed'){stopPolling();step('success');$('success-summary').textContent=`${formatLongDate(booking.date)} · ${rangeLabel(booking.start,booking.hours)} · Atlanta time · ${money(booking.total/100)} USD`;$('save-reference').textContent=booking.id;$('download-calendar').disabled=false;return}
++ step('payment');$('resume-checkout').hidden=!booking.checkoutUrl||!['creating','pending'].includes(booking.status);
++ const statuses={creating:['Preparing secure Checkout.','The booking server is recovering the payment session. Your booking is not confirmed yet. Please check again shortly.'],pending:['Awaiting payment confirmation.','Your session is held while Stripe Checkout is open. Complete payment or check again if you have already paid. Your booking is not confirmed yet.'],expired:['Checkout expired.','This unpaid Checkout session has expired. The reserved time has been released. Choose a session to start a new booking.'],payment_review:['Payment needs review.','The booking server detected a payment detail that needs studio review. Do not pay again. Keep this booking reference for the studio.']};const [heading,message]=statuses[booking.status]||['Payment status unavailable.','Your booking has not been confirmed. Please check again.'];$('payment-heading').textContent=heading;$('payment-message').textContent=message;$('check-payment').hidden=booking.status==='expired';if(booking.status==='expired'){forgetBooking();clearIntent();availabilityCache.clear();refreshAvailability({fresh:true,announce:false})}
++}
++async function checkBooking(id,{restart=false}={}){
++ if(checking)return;checking=true;if(restart){stopPolling();pollDeadline=Date.now()+60000}try{const booking=await api(`/api/bookings/${encodeURIComponent(id)}`);showBooking(booking);if(['creating','pending'].includes(booking.status)&&Date.now()<pollDeadline&&$('booking-dialog').open)pollTimer=setTimeout(()=>checkBooking(id),3000)}catch(error){showDialog();step('payment');$('payment-heading').textContent='Payment status unavailable.';$('payment-message').textContent=error.status===404?'This booking is unavailable in this browser. Return using the same browser that started Checkout, or keep your booking reference for the studio.':`${error.message} Your booking is not confirmed on this screen. Please check again.`;$('payment-reference').textContent=id;$('payment-session').textContent='';$('resume-checkout').hidden=true;$('check-payment').hidden=false;state.booking={id,status:'unknown'};if(error.status===404)forgetBooking()}finally{checking=false}
++}
++$('check-payment').addEventListener('click',()=>{if(state.booking?.id)checkBooking(state.booking.id,{restart:true})});
++$('resume-checkout').addEventListener('click',()=>{try{if(state.booking?.checkoutUrl)checkoutRedirect(state.booking.checkoutUrl)}catch(error){notify(error.message)}});
++function icsLocal(key,minutes){return key.replaceAll('-','')+`T${String(Math.floor(minutes/60)).padStart(2,'0')}${String(minutes%60).padStart(2,'0')}00`}
++function foldIcs(text){return text.split('\r\n').map(line=>{let result='',width=0;for(const char of line){const size=new TextEncoder().encode(char).length;if(width+size>75){result+='\r\n ';width=1}result+=char;width+=size}return result}).join('\r\n')}
++$('download-calendar').addEventListener('click',()=>{
++ const b=state.booking;if(!b||b.status!=='confirmed')return;
++ const text=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//KYYBA//Monday Madness Booking//EN','CALSCALE:GREGORIAN','BEGIN:VTIMEZONE','TZID:America/New_York','BEGIN:STANDARD','DTSTART:19701101T020000','RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU','TZOFFSETFROM:-0400','TZOFFSETTO:-0500','TZNAME:EST','END:STANDARD','BEGIN:DAYLIGHT','DTSTART:19700308T020000','RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU','TZOFFSETFROM:-0500','TZOFFSETTO:-0400','TZNAME:EDT','END:DAYLIGHT','END:VTIMEZONE','BEGIN:VEVENT',`UID:${b.id}@kyyba-booking`,`DTSTAMP:${new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'')}`,`DTSTART;TZID=America/New_York:${icsLocal(b.date,b.start)}`,`DTEND;TZID=America/New_York:${icsLocal(b.date,sessionEnd(b.start,b.hours))}`,'SUMMARY:KYYBA Monday Madness','LOCATION:112 Centennial Olympic Park Dr SW\\, Atlanta\\, GA 30313',`DESCRIPTION:Booking reference ${b.id}. Payment verified by the booking server.`,'STATUS:CONFIRMED','END:VEVENT','END:VCALENDAR',''].join('\r\n');
++ const url=URL.createObjectURL(new Blob([foldIcs(text)],{type:'text/calendar;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`KYYBA-${b.id}.ics`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('Confirmed session calendar event downloaded.');
++});
++$('close-help').addEventListener('click',()=>$('help-dialog').close());$('help-choose').addEventListener('click',()=>{$('help-dialog').close();nextAvailable()});
++for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',e=>{if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()});
++$('days').addEventListener('keydown',e=>{if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;const buttons=[...$('days').querySelectorAll('button:not(:disabled)')];const i=buttons.indexOf(document.activeElement);if(i<0||!buttons.length)return;e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length;buttons[n].focus()});
++renderCalendar();renderTimes();updateSummary();
++(async()=>{try{await bootstrap();refreshAvailability({fresh:true,announce:false});loadMonthAvailability();const params=new URLSearchParams(location.search);const reference=params.get('booking')||lastBooking();if(reference&&UUID.test(reference)){rememberBooking(reference);await checkBooking(reference,{restart:true})}else{const recovered=await recoverIntent();if(recovered)await checkBooking(recovered.id,{restart:true})}}catch(error){notify(error.message)}})();
+diff --git a/dist/assets/OpenSauce-LICENSE.txt b/public/assets/OpenSauce-LICENSE.txt
+similarity index 100%
+rename from dist/assets/OpenSauce-LICENSE.txt
+rename to public/assets/OpenSauce-LICENSE.txt
+diff --git a/dist/assets/OpenSauceOne-Bold.ttf b/public/assets/OpenSauceOne-Bold.ttf
+similarity index 100%
+rename from dist/assets/OpenSauceOne-Bold.ttf
+rename to public/assets/OpenSauceOne-Bold.ttf
+diff --git a/dist/assets/OpenSauceOne-Regular.ttf b/public/assets/OpenSauceOne-Regular.ttf
+similarity index 100%
+rename from dist/assets/OpenSauceOne-Regular.ttf
+rename to public/assets/OpenSauceOne-Regular.ttf
+diff --git a/dist/assets/artwork.webp b/public/assets/artwork.webp
+similarity index 100%
+rename from dist/assets/artwork.webp
+rename to public/assets/artwork.webp
+diff --git a/dist/assets/logo.png b/public/assets/logo.png
+similarity index 100%
+rename from dist/assets/logo.png
+rename to public/assets/logo.png
+diff --git a/dist/booking-core.mjs b/public/booking-core.mjs
+similarity index 100%
+rename from dist/booking-core.mjs
+rename to public/booking-core.mjs
+diff --git a/dist/index.html b/public/index.html
+similarity index 69%
+rename from dist/index.html
+rename to public/index.html
+index 31eb1c2..7cb55a1 100644
+--- a/dist/index.html
++++ b/public/index.html
+@@ -20,7 +20,7 @@
+   <p class="sr-only">Recording with engineer support in Atlanta. Mondays only. $50 per hour. Two-hour minimum, $100 minimum booking.</p>
+   <section class="calendar" aria-label="Choose a Monday recording session">
+    <header class="calendar-header">
+-    <h2 id="month-heading"></h2>
++    <h2 id="month-heading" aria-live="polite"></h2>
+     <button class="today" id="today">Today</button>
+     <div class="month-navigation"><button class="icon-button" id="previous" aria-label="Previous month"><svg viewBox="0 0 20 20"><path d="m12 4-6 6 6 6"/></svg></button><button class="icon-button" id="next" aria-label="Next month"><svg viewBox="0 0 20 20"><path d="m8 4 6 6-6 6"/></svg></button></div>
+     <button class="add-button" id="add" aria-label="Find the next available Monday"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg></button>
+@@ -36,33 +36,35 @@
+    <div class="time-slots" id="time-slots" role="group" aria-label="Session start time, Atlanta time"></div>
+    <button class="custom-time" id="custom-toggle" aria-expanded="false"><span>＋</span>Custom time</button>
+    <div class="custom-fields" id="custom-fields" hidden><label for="custom-start">Start time · Atlanta</label><input id="custom-start" type="time" min="09:00" max="20:00" step="1800" value="15:00"><p id="custom-error" class="field-error" aria-live="polite"></p></div>
++   <p class="sr-only" id="availability-status" role="status" aria-live="polite"></p>
+    <footer class="time-actions"><button class="outline-button" id="cancel-time">Cancel</button><button class="red-button" id="apply">Apply</button></footer>
+   </section>
+   <button class="art-link availability-link" id="check-availability" aria-label="Check Monday session availability"></button>
+-  <button class="art-link team-link" id="talk-team" aria-label="Not sure which plan fits? Talk to our team"></button>
+-  <div class="mobile-footer"><button id="mobile-availability">MONDAYS ONLY <span>CHECK SESSION AVAILABILITY ↗</span></button><button id="mobile-team">NOT SURE WHICH PLAN FITS?<br>TALK TO OUR TEAM. <span>⟶</span></button></div>
++  <a class="art-link team-link" id="talk-team" aria-label="Not sure which plan fits? Talk to our team — call KYYBA Music Studios at +1 (404) 623-5439" href="tel:+14046235439"></a>
++  <div class="mobile-footer"><button id="mobile-availability">MONDAYS ONLY <span>CHECK SESSION AVAILABILITY ↗</span></button><a id="mobile-team" href="tel:+14046235439" aria-label="Not sure which plan fits? Talk to our team — call KYYBA Music Studios at +1 (404) 623-5439">NOT SURE WHICH PLAN FITS?<br>TALK TO OUR TEAM. <span>⟶</span></a></div>
+  </div>
+ </main>
+ <div class="toast" id="toast" role="status"></div>
+ <dialog class="booking-dialog" id="booking-dialog" aria-labelledby="dialog-heading">
+  <button class="close-button" id="close-dialog" aria-label="Close booking"><svg viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+- <div class="dialog-brand"><img src="assets/logo.png" alt="KYYBA Music Studios"><span>MONDAY MADNESS</span><span class="preview-badge">INTERACTIVE PREVIEW</span></div>
+- <div class="step-track" aria-label="Booking progress"><span id="step-one" class="active">01 YOUR SESSION</span><span id="step-two">02 REVIEW</span><span id="step-three">03 SAVED</span></div>
++ <div class="dialog-brand"><img src="assets/logo.png" alt="KYYBA Music Studios"><span>MONDAY MADNESS</span><span class="preview-badge">SECURE PAYMENT</span></div>
++ <div class="step-track" aria-label="Booking progress"><span id="step-one" class="active">01 YOUR SESSION</span><span id="step-two">02 REVIEW</span><span id="step-three">03 PAYMENT</span></div>
+  <div id="details-step">
+   <p class="eyebrow">MAKE ROOM FOR YOUR SOUND</p><h2 id="dialog-heading">Your next session.</h2>
+-  <p class="dialog-intro">Recording with engineer support. Atlanta, Georgia.</p>
++  <p class="dialog-intro">Recording with engineer support. 112 Centennial Olympic Park Dr SW, Atlanta, GA 30313.</p>
+   <div class="session-summary"><div><span>MONDAY</span><strong id="summary-date"></strong><small id="summary-time"></small></div><button id="edit-date" class="text-button">Edit ↗</button></div>
+   <form id="booking-form">
+    <div class="duration-row"><div><label>Session duration</label><small>2-hour minimum · $50 / hour</small></div><div class="stepper"><button type="button" id="less" aria-label="Decrease duration">−</button><output id="duration-output">2 hours</output><button type="button" id="more" aria-label="Increase duration">＋</button></div></div>
+    <div class="form-grid"><label>Your name<input name="name" id="guest-name" placeholder="Full name" autocomplete="name" maxlength="100" required></label><label>Email address<input name="email" id="guest-email" placeholder="you@example.com" type="email" autocomplete="email" maxlength="200" required></label></div>
+    <label class="notes-label">Session notes <span>(optional)</span><textarea name="notes" id="guest-notes" placeholder="Tell us what you’re working on…" maxlength="1000" rows="2"></textarea></label>
+    <div class="total-row"><span>SESSION TOTAL<strong id="total">$100<span>USD</span></strong></span><button class="red-button primary-action" type="submit">Review session <span>↗</span></button></div>
+-   <p class="preview-note">Sample availability. You can save a sample booking here; no payment is taken or reservation sent to the studio.</p>
++   <p class="preview-note">Your session is reserved during secure Stripe Checkout. The server verifies availability and the final total before payment.</p>
+   </form>
+  </div>
+- <div id="review-step" hidden><p class="eyebrow">ONE LAST LOOK</p><h2>Ready to record?</h2><p class="dialog-intro">Review your sample session details.</p><dl class="review-list" id="review-list"></dl><div class="review-total"><span>Session total</span><strong id="review-total"></strong></div><button class="red-button primary-action full" id="save-booking">Save sample booking <span>↗</span></button><button class="text-button back-button" id="back-details">← Back to your details</button><p class="preview-note">This saves to this browser only. The studio has not received or confirmed this reservation.</p></div>
+- <div id="success-step" class="success-step" hidden><div class="success-art"><span></span><span></span><svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="30"/><path d="m25 40 10 10 21-23"/></svg></div><p class="eyebrow">YOUR NEXT TAKE STARTS HERE</p><h2>Session saved.</h2><p id="success-summary"></p><p class="save-reference" id="save-reference"></p><button class="red-button primary-action full" id="download-calendar">Add sample to calendar <span>↗</span></button><button class="text-button back-button" id="done">Back to the studio →</button><p class="preview-note">Saved on this device. This sample booking is not a confirmed studio reservation.</p></div>
++ <div id="review-step" hidden><p class="eyebrow">ONE LAST LOOK</p><h2>Ready to record?</h2><p class="dialog-intro">Review your session details before secure payment.</p><dl class="review-list" id="review-list"></dl><div class="review-total"><span>Session total</span><strong id="review-total"></strong></div><button class="red-button primary-action full" id="save-booking">Continue to secure payment <span>↗</span></button><button class="text-button back-button" id="back-details">← Back to your details</button><p class="preview-note">Card details are handled by Stripe. A booking is confirmed only after the server verifies successful payment.</p></div>
++ <div id="payment-step" hidden><p class="eyebrow">SECURE PAYMENT</p><h2 id="payment-heading">Checking your payment.</h2><p class="dialog-intro" id="payment-message" role="status" aria-live="polite"></p><div class="session-summary"><div><strong id="payment-session"></strong><small id="payment-reference"></small></div></div><button class="red-button primary-action full" id="resume-checkout" hidden>Continue secure payment <span>↗</span></button><button class="outline-button primary-action full" id="check-payment">Check payment status</button><button class="text-button back-button" id="payment-done">Back to the studio →</button><p class="preview-note">Returning from Checkout does not confirm payment by itself. The booking server verifies the payment with Stripe. Closing Checkout does not issue a refund or immediately release a reserved time.</p></div>
++ <div id="success-step" class="success-step" hidden><div class="success-art"><span></span><span></span><svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="30"/><path d="m25 40 10 10 21-23"/></svg></div><p class="eyebrow">YOUR NEXT TAKE STARTS HERE</p><h2>Session confirmed.</h2><p id="success-summary"></p><p class="save-reference" id="save-reference"></p><button class="red-button primary-action full" id="download-calendar">Add session to calendar <span>↗</span></button><button class="text-button back-button" id="done">Back to the studio →</button><p class="preview-note">Payment verified. Your booking reference and session are stored securely by the studio’s booking server.</p></div>
+ </dialog>
+-<dialog class="help-dialog" id="help-dialog" aria-labelledby="help-heading"><button class="close-button" id="close-help" aria-label="Close session guide">×</button><p class="eyebrow">LET’S FIND YOUR SESSION</p><h2 id="help-heading">Room for your sound.</h2><p>Monday Madness includes recording with engineer support at $50 per hour.</p><div class="help-rate"><strong>$100</strong><span>2-hour minimum booking</span></div><p>Choose a Monday and a start time, then adjust your session from 2 to 8 hours. Your total updates as you go.</p><button class="red-button primary-action full" id="help-choose">Choose a session <span>↗</span></button><p class="preview-note">This is an interactive preview. Studio contact and live availability can be connected when the page goes live.</p></dialog>
++<dialog class="help-dialog" id="help-dialog" aria-labelledby="help-heading"><button class="close-button" id="close-help" aria-label="Close session guide">×</button><p class="eyebrow">LET’S FIND YOUR SESSION</p><h2 id="help-heading">Room for your sound.</h2><p>Monday Madness includes recording with engineer support at $50 per hour.</p><div class="help-rate"><strong>$100</strong><span>2-hour minimum booking</span></div><p>Choose a Monday and a start time, then adjust your session from 2 to 8 hours. Your total updates as you go.</p><button class="red-button primary-action full" id="help-choose">Choose a session <span>↗</span></button><p class="preview-note">Your session is confirmed after secure payment. Times are shown in Atlanta time.</p></dialog>
+ <noscript><p class="no-script">Enable JavaScript to use the interactive booking calendar.</p></noscript>
+ </body></html>
+diff --git a/public/studio-contact.json b/public/studio-contact.json
+new file mode 100644
+index 0000000..71534df
+--- /dev/null
++++ b/public/studio-contact.json
+@@ -0,0 +1,12 @@
++{
++  "name": "KYYBA Music Studios",
++  "telephone": "+14046235439",
++  "displayTelephone": "+1 (404) 623-5439",
++  "address": {
++    "streetAddress": "112 Centennial Olympic Park Dr SW",
++    "addressLocality": "Atlanta",
++    "addressRegion": "GA",
++    "postalCode": "30313",
++    "addressCountry": "US"
++  }
++}
+diff --git a/dist/styles.css b/public/styles.css
+similarity index 94%
+rename from dist/styles.css
+rename to public/styles.css
+index 26d796a..01e1b45 100644
+--- a/dist/styles.css
++++ b/public/styles.css
+@@ -3,6 +3,9 @@
+ dialog{color:var(--text);font-family:Sauce,Arial,sans-serif;background:linear-gradient(145deg,#1c1c1c,#101010);border:1px solid #ffffff20;border-radius:22px;padding:30px;width:min(570px,calc(100vw - 28px));max-height:calc(100dvh - 40px);box-shadow:0 30px 120px #000c;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#4c2824 #141414}dialog::backdrop{background:#000b;backdrop-filter:blur(9px)}dialog[open]{animation:dialog-in .35s var(--ease)}dialog[open]::backdrop{animation:fade-in .3s}.close-button{position:absolute;right:18px;top:18px;width:28px;height:28px;border:1px solid #ffffff20;border-radius:50%;padding:6px;background:transparent;color:#a9a99e;font-size:18px;line-height:12px;transition:background .2s}.close-button:hover{background:#ffffff10}.dialog-brand{display:flex;align-items:center;gap:10px;margin-bottom:24px}.dialog-brand img{width:36px;height:36px;object-fit:contain}.dialog-brand>span{font-size:9px;font-weight:700;letter-spacing:.06em}.dialog-brand .preview-badge{font-size:7px;font-weight:400;color:#aba393;border:1px solid #ffffff18;border-radius:20px;padding:5px 7px;margin-left:auto;margin-right:24px}.step-track{display:flex;gap:22px;border-top:1px solid #ffffff12;padding-top:14px;margin-bottom:28px;font-size:8px;letter-spacing:.06em;color:#62635e}.step-track .active{color:#ff5244}.eyebrow{font-size:9px;font-weight:700;letter-spacing:.16em;color:#ed5348;margin:0 0 9px}dialog h2{font-size:32px;line-height:1.15;letter-spacing:-.06em;margin:0 0 10px;font-weight:700}.dialog-intro{font-size:11px;line-height:1.6;color:#9e9f95;margin:0 0 22px}.session-summary{display:flex;align-items:center;justify-content:space-between;background:#252321;border:1px solid #ffffff12;border-radius:12px;padding:15px 18px;margin-bottom:22px}.session-summary>div{display:grid;gap:6px}.session-summary span{font-size:8px;letter-spacing:.1em;color:#bf776e}.session-summary strong{font-size:16px;font-weight:400;letter-spacing:-.04em}.session-summary small{font-size:10px;color:#aaa99e}.text-button{border:0;background:transparent;padding:4px;color:#c9c5b8;font-size:11px}.text-button:hover{color:#ff685b}.duration-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;gap:12px}.duration-row label{font-size:12px}.duration-row small{display:block;font-size:9px;color:#929489;margin-top:6px}.stepper{border:1px solid #ffffff20;border-radius:30px;display:flex;align-items:center;padding:3px;gap:7px}.stepper button{border:0;background:#30302c;border-radius:50%;width:27px;height:27px;font-size:16px}.stepper button:hover{background:#45312c}.stepper button:disabled{color:#5f615a;background:#232420}.stepper output{font-size:11px;min-width:50px;text-align:center}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}form label{font-size:10px;display:block;color:#d2d0c3}form input,form textarea{display:block;width:100%;background:#131413;border:1px solid #ffffff20;border-radius:8px;padding:11px 12px;margin-top:8px;color:#eee;font-size:11px;transition:border-color .2s}form input:hover,form textarea:hover{border-color:#ffffff40}form input::placeholder,form textarea::placeholder{color:#66695f}form textarea{resize:vertical;min-height:65px;max-height:180px}.notes-label{margin-top:18px}.notes-label span{color:#7b7e71}.total-row{display:flex;align-items:center;justify-content:space-between;margin-top:24px;padding-top:20px;border-top:1px solid #ffffff15}.total-row>span{font-size:8px;color:#999d8d;letter-spacing:.08em}.total-row strong{display:block;font-size:30px;color:#eee;line-height:1.4;letter-spacing:-.07em;font-weight:400}.total-row strong span{font-size:9px;letter-spacing:0;margin-left:7px;color:#777d6c}.primary-action{font-size:12px;border-radius:28px;padding:13px 19px;font-weight:400;display:flex;gap:30px;justify-content:space-between;align-items:center}.primary-action>span{font-size:21px;line-height:12px}.preview-note{font-size:9px;color:#868b7b;line-height:1.7;margin:16px 0 0;letter-spacing:0}.full{width:100%;margin-top:22px}.review-list{margin:24px 0 0;display:grid;grid-template-columns:auto 1fr;gap:18px 25px;font-size:11px;padding:22px 0;border-top:1px solid #ffffff16;border-bottom:1px solid #ffffff16}.review-list dt{color:#909886}.review-list dd{margin:0;text-align:right;overflow-wrap:anywhere}.review-total{display:flex;align-items:center;justify-content:space-between;margin-top:24px;font-size:12px}.review-total strong{font-size:32px;font-weight:400;letter-spacing:-.06em}.back-button{width:100%;margin-top:16px;font-size:10px}.success-step{text-align:center;padding:10px 4px}.success-art{width:120px;height:120px;position:relative;display:grid;place-items:center;margin:0 auto 25px}.success-art span{position:absolute;inset:0;border:1px solid #ff2b2020;border-radius:50%;animation:ring 1s var(--ease) both}.success-art span:nth-child(2){inset:12px;border-color:#ff2b2040;animation-delay:.15s}.success-art svg{width:82px;height:82px;fill:#ff2b200c;stroke:#ff4d40;stroke-width:1.5}.success-art path{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:60;stroke-dashoffset:60;animation:check .6s .15s var(--ease) forwards}.success-step>p:not(.eyebrow):not(.preview-note){font-size:12px;color:#babeb1;line-height:1.8}.success-step .save-reference{font-size:9px!important;color:#6c7864!important}.help-dialog{width:min(460px,calc(100vw - 28px));padding:38px 30px}.help-dialog>p:not(.eyebrow):not(.preview-note){font-size:12px;line-height:1.8;color:#aeb3a4}.help-rate{border-block:1px solid #ffffff15;margin:22px 0;padding:20px 0;display:flex;align-items:center;justify-content:space-between}.help-rate strong{font-size:40px;letter-spacing:-.07em;font-weight:400}.help-rate span{font-size:11px;color:#adaf9e}.no-script{position:fixed;bottom:0;left:0;right:0;text-align:center;padding:12px;background:#211514;font-size:12px}[hidden]{display:none!important}.month-enter{animation:month-in .23s var(--ease)}.calendar.attention{animation:attention .8s var(--ease)}
+ @keyframes arrive{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}@keyframes popover{from{opacity:0;transform:translateX(-8px) scale(.98)}to{opacity:1;transform:translateX(0) scale(1)}}@keyframes dialog-in{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}@keyframes fade-in{from{opacity:0}to{opacity:1}}@keyframes month-in{from{opacity:.35;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}@keyframes attention{50%{box-shadow:0 0 0 2px #ff2b2040,0 0 40px #ff2b2020}}@keyframes ring{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:scale(1)}}@keyframes check{to{stroke-dashoffset:0}}
+ @media(min-aspect-ratio:2/1) and (min-width:901px){.stage-wrap{width:min(100vw,190vh)}}
+-@media(max-width:900px){body{display:block;background:#080808}.stage-wrap{width:100%;max-width:620px;margin:auto}.stage{aspect-ratio:auto;min-height:100dvh;padding:0 18px 24px;background:radial-gradient(ellipse at 95% 75%,#53201b13,transparent 55%),#080808;overflow:hidden}.artwork{display:none}.mobile-header{display:flex;align-items:center;justify-content:space-between;padding:28px 9px 0;font-size:10px;line-height:1.1;letter-spacing:-.05em}.mobile-header>span:nth-child(2){margin-left:10px;margin-right:auto;align-self:flex-start}.mobile-header img{width:33px;height:33px;object-fit:contain}.mobile-offer{display:block;height:347px;max-width:100%;background-image:url('assets/artwork.webp');background-repeat:no-repeat;background-size:1200px auto;background-position:-71px -151px;margin-top:24px}.calendar{position:relative;left:auto;top:auto;width:100%;height:380px;border-radius:18px;animation:none;box-shadow:0 10px 40px #0006}.calendar-header{height:62px;gap:12px;padding:0 17px}.calendar-header h2{font-size:18px;letter-spacing:-.06em}.today{font-size:10px;padding:7px 12px;border-radius:30px}.month-navigation{gap:1px}.icon-button{width:20px;height:25px;padding:3px}.add-button{width:36px;height:27px;border-radius:20px;padding:6px 11px;margin-left:2px}.calendar-body{height:275px;padding:14px;border-radius:18px}.weekdays{height:27px;gap:5px;margin-bottom:5px}.weekdays span{font-size:9px;border-radius:10px}.days{height:calc(100% - 32px);gap:5px}.day{border-radius:10px;font-size:10px;padding:5px 0}.day.outside{background:repeating-linear-gradient(45deg,#232323 0,#232323 6px,#303030 6px,#303030 7px)}.availability-dot{width:5px;height:5px;right:5px;top:6px}.calendar-footer{height:42px;padding:0 16px;gap:12px;font-size:9px}.calendar-footer>span{gap:5px}.dot{width:4px;height:4px}.time-popover{position:relative;left:auto;top:auto;width:100%;margin-top:12px;padding:20px;border-radius:18px;animation:none;box-shadow:0 10px 35px #0006}.time-popover h2{font-size:16px;margin:0 0 15px;letter-spacing:-.05em}.time-slots{grid-template-columns:1fr 1fr;gap:8px}.time-slot,.custom-time{height:39px;border-radius:10px;padding:10px 11px;font-size:10px;letter-spacing:-.04em}.custom-time{margin-top:8px;gap:10px}.custom-time>span{font-size:20px}.time-actions{margin-top:16px;gap:8px}.time-actions .red-button,.time-actions .outline-button{border-radius:25px;padding:9px 18px;font-size:11px}.art-link{display:none}.mobile-footer{display:grid;gap:10px;margin-top:24px}.mobile-footer button{display:flex;align-items:center;justify-content:space-between;gap:12px;background:transparent;border:1px solid #ffffff12;border-radius:10px;padding:15px 14px;text-align:left;font-size:10px;line-height:1.4}.mobile-footer button span{font-size:10px;max-width:165px}.mobile-footer button:nth-child(2){font-weight:700}.mobile-footer button:nth-child(2) span{color:var(--red);font-size:32px}.preview-badge{white-space:nowrap}.toast{font-size:10px;text-align:center;bottom:18px}.custom-fields input{font-size:14px}.primary-action{font-size:12px;padding:13px 18px;border-radius:28px}}
++@media(max-width:900px){body{display:block;background:#080808}.stage-wrap{width:100%;max-width:620px;margin:auto}.stage{aspect-ratio:auto;min-height:100dvh;padding:0 18px 24px;background:radial-gradient(ellipse at 95% 75%,#53201b13,transparent 55%),#080808;overflow:hidden}.artwork{display:none}.mobile-header{display:flex;align-items:center;justify-content:space-between;padding:28px 9px 0;font-size:10px;line-height:1.1;letter-spacing:-.05em}.mobile-header>span:nth-child(2){margin-left:10px;margin-right:auto;align-self:flex-start}.mobile-header img{width:33px;height:33px;object-fit:contain}.mobile-offer{display:block;height:347px;max-width:100%;background-image:url('assets/artwork.webp');background-repeat:no-repeat;background-size:1200px auto;background-position:-71px -151px;margin-top:24px}.calendar{position:relative;left:auto;top:auto;width:100%;height:380px;border-radius:18px;animation:none;box-shadow:0 10px 40px #0006}.calendar-header{height:62px;gap:12px;padding:0 17px}.calendar-header h2{font-size:18px;letter-spacing:-.06em}.today{font-size:10px;padding:7px 12px;border-radius:30px}.month-navigation{gap:1px}.icon-button{width:20px;height:25px;padding:3px}.add-button{width:36px;height:27px;border-radius:20px;padding:6px 11px;margin-left:2px}.calendar-body{height:275px;padding:14px;border-radius:18px}.weekdays{height:27px;gap:5px;margin-bottom:5px}.weekdays span{font-size:9px;border-radius:10px}.days{height:calc(100% - 32px);gap:5px}.day{border-radius:10px;font-size:10px;padding:5px 0}.day.outside{background:repeating-linear-gradient(45deg,#232323 0,#232323 6px,#303030 6px,#303030 7px)}.availability-dot{width:5px;height:5px;right:5px;top:6px}.calendar-footer{height:42px;padding:0 16px;gap:12px;font-size:9px}.calendar-footer>span{gap:5px}.dot{width:4px;height:4px}.time-popover{position:relative;left:auto;top:auto;width:100%;margin-top:12px;padding:20px;border-radius:18px;animation:none;box-shadow:0 10px 35px #0006}.time-popover h2{font-size:16px;margin:0 0 15px;letter-spacing:-.05em}.time-slots{grid-template-columns:1fr 1fr;gap:8px}.time-slot,.custom-time{height:39px;border-radius:10px;padding:10px 11px;font-size:10px;letter-spacing:-.04em}.custom-time{margin-top:8px;gap:10px}.custom-time>span{font-size:20px}.time-actions{margin-top:16px;gap:8px}.time-actions .red-button,.time-actions .outline-button{border-radius:25px;padding:9px 18px;font-size:11px}.art-link{display:none}.mobile-footer{display:grid;gap:10px;margin-top:24px}.mobile-footer :is(button,a){display:flex;align-items:center;justify-content:space-between;gap:12px;background:transparent;border:1px solid #ffffff12;border-radius:10px;padding:15px 14px;text-align:left;font-size:10px;line-height:1.4}.mobile-footer :is(button,a) span{font-size:10px;max-width:165px}.mobile-footer :is(button,a):nth-child(2){font-weight:700}.mobile-footer :is(button,a):nth-child(2) span{color:var(--red);font-size:32px}.preview-badge{white-space:nowrap}.toast{font-size:10px;text-align:center;bottom:18px}.custom-fields input{font-size:14px}.primary-action{font-size:12px;padding:13px 18px;border-radius:28px}}
+ @media(max-width:400px){.stage{padding-inline:12px}.calendar-header{padding-inline:12px;gap:8px}.calendar-header h2{font-size:16px}.today{padding-inline:8px}.calendar-body{padding:11px}.calendar-footer{padding-inline:12px;gap:9px;font-size:8px}.time-slot{font-size:9px}.mobile-offer{background-size:1120px auto;background-position:-66px -142px;height:324px}.booking-dialog{padding:25px 20px}.dialog-brand .preview-badge{font-size:6px;margin-right:21px}.form-grid{grid-template-columns:1fr}.duration-row{gap:6px}.stepper{gap:3px}.step-track{gap:18px}dialog h2{font-size:29px}}
+ @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-delay:0ms!important;transition:none!important;scroll-behavior:auto!important}.success-art path{stroke-dashoffset:0}}
++
++/* Native phone links retain the original CTA appearance. */
++a.team-link,#mobile-team{color:inherit;text-decoration:none;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}a.team-link:focus-visible,#mobile-team:focus-visible{outline:2px solid #ff594c;outline-offset:4px}
+diff --git a/src/app.mjs b/src/app.mjs
+new file mode 100644
+index 0000000..3a9e6f8
+--- /dev/null
++++ b/src/app.mjs
+@@ -0,0 +1,119 @@
++import express from 'express';
++import helmet from 'helmet';
++import { rateLimit } from 'express-rate-limit';
++import { createHash, randomBytes } from 'node:crypto';
++import { fileURLToPath } from 'node:url';
++import { InputError, isId, validateCheckout, validateDate, validateHours } from './validation.mjs';
++
++const hash = value => createHash('sha256').update(value).digest('hex');
++export function createApp({ config, stripe, store, payments, logger = console, publicDir = fileURLToPath(new URL('../public', import.meta.url)) }) {
++  const app = express();
++  app.disable('x-powered-by');
++  if (config.proxyHops) app.set('trust proxy', config.proxyHops);
++  app.use(helmet({
++    contentSecurityPolicy: { directives: {
++      defaultSrc: ["'self'"], scriptSrc: ["'self'"], scriptSrcAttr: ["'none'"],
++      styleSrc: ["'self'"], styleSrcAttr: ["'unsafe-inline'"], imgSrc: ["'self'", 'data:'], fontSrc: ["'self'"],
++      connectSrc: ["'self'"], frameSrc: ["'none'"], frameAncestors: ["'none'"], objectSrc: ["'none'"],
++      baseUri: ["'none'"], formAction: ["'self'"], upgradeInsecureRequests: config.origin.startsWith('https:') ? [] : null,
++    } },
++    strictTransportSecurity: config.origin.startsWith('https:') ? { maxAge: 31536000, includeSubDomains: false } : false,
++    referrerPolicy: { policy: 'no-referrer' },
++  }));
++  app.use((req,res,next) => { res.set('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()'); next(); });
++
++  // Stripe signatures require the untouched bytes. Keep this route above express.json().
++  app.post('/api/stripe/webhook', express.raw({type:'application/json',limit:'256kb'}), async (req,res) => {
++    let event;
++    try {
++      if (!Buffer.isBuffer(req.body) || !req.get('Stripe-Signature')) return res.status(400).json({error:'INVALID_SIGNATURE'});
++      event = stripe.webhooks.constructEvent(req.body, req.get('Stripe-Signature'), config.webhookSecret);
++      if (event.livemode !== config.liveMode) return res.status(400).json({error:'WRONG_PAYMENT_MODE'});
++    } catch { return res.status(400).json({error:'INVALID_SIGNATURE'}); }
++    try { await payments.handleWebhook(event); return res.json({received:true}); }
++    catch (error) {
++      logger.error({code:'WEBHOOK_RETRY_REQUIRED', eventId:event.id, reason:error.code || 'INTERNAL'});
++      return res.status(500).json({error:'WEBHOOK_RETRY_REQUIRED'});
++    }
++  });
++
++  app.use('/api', (req,res,next) => {res.set('Cache-Control','no-store');next();});
++  app.use('/api', rateLimit({windowMs:60_000,limit:150,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'RATE_LIMITED',message:'Please wait a minute and try again.'}}));
++  app.use(express.json({limit:'12kb',strict:true,type:'application/json'}));
++  const cookieName = config.origin.startsWith('https:') ? '__Host-kyyba_owner' : 'kyyba_owner';
++  function owner(req) {
++    const cookies = (req.headers.cookie || '').split(';').map(v=>v.trim());
++    const matches = cookies.filter(v=>v.startsWith(cookieName+'='));
++    if (matches.length !== 1) return null;
++    const token = matches[0].slice(cookieName.length+1);
++    return /^[A-Za-z0-9_-]{43}$/.test(token) ? hash(token) : null;
++  }
++  app.get('/api/bootstrap', (req,res) => {
++    if (req.get('Sec-Fetch-Site') === 'cross-site' || (req.get('Origin') && req.get('Origin') !== config.origin)) return res.status(403).json({error:'ORIGIN_REJECTED'});
++    if (!owner(req)) res.cookie(cookieName, randomBytes(32).toString('base64url'), {httpOnly:true,secure:config.origin.startsWith('https:'),sameSite:'lax',path:'/',maxAge:30*24*60*60*1000});
++    res.json({testMode:!config.liveMode,currency:'usd',rate:50,minHours:2,maxHours:8,bookingHorizonDays:365});
++  });
++  app.get('/api/availability', (req,res,next) => {
++    try {
++      if (typeof req.query.date !== 'string' || typeof req.query.hours !== 'string') throw new InputError('Provide a date and hours.');
++      const date = validateDate(req.query.date); const hours = validateHours(req.query.hours);
++      const active = store.listActive(date);
++      const slots = [];
++      for(let start=540;start+hours*60<=1320;start+=30) slots.push({start,available:!active.some(b=>start<b.start+b.hours*60&&start+hours*60>b.start)});
++      res.json({date,hours,slots});
++    } catch(error) {next(error);}
++  });
++  const checkoutLimiter=rateLimit({windowMs:15*60_000,limit:12,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'RATE_LIMITED',message:'Too many payment attempts. Please wait and try again.'}});
++  app.post('/api/checkout', checkoutLimiter, async (req,res,next) => {
++    try {
++      if (req.get('Origin') !== config.origin) throw new InputError('Open the booking page on the configured website origin.','ORIGIN_REJECTED',403);
++      if (!req.is('application/json')) throw new InputError('Send application/json.','INVALID_CONTENT_TYPE',415);
++      const ownerHash = owner(req);
++      if (!ownerHash) throw new InputError('Reload the booking page to start a secure session.','SESSION_REQUIRED',401);
++      const input = validateCheckout(req.body);
++      const result = await payments.createCheckout(input,ownerHash);
++      res.status(201).json(result);
++    } catch(error) {next(error);}
++  });
++  app.get('/api/bookings/:id', async(req,res,next)=>{
++    try {
++      const ownerHash = owner(req);
++      if (!isId(req.params.id) || !ownerHash) return res.status(404).json({error:'NOT_FOUND',message:'Booking not found for this browser.'});
++      let booking=store.getOwned(req.params.id,ownerHash);
++      if (!booking) return res.status(404).json({error:'NOT_FOUND',message:'Booking not found for this browser.'});
++      if (['creating','pending'].includes(booking.status)) {
++        try { await payments.reconcileBooking(booking.id); }
++        catch(error) {logger.warn({code:'RECONCILIATION_PENDING',bookingId:booking.id,reason:error.code||'INTERNAL'});}
++        booking=store.getOwned(req.params.id,ownerHash);
++      }
++      res.json({id:booking.id,date:booking.date,start:booking.start,hours:booking.hours,total:booking.amount,currency:booking.currency,status:booking.status,confirmedAt:booking.confirmedAt,checkoutUrl:booking.status==='pending'?booking.checkoutUrl:null});
++    } catch(error) {next(error);}
++  });
++  app.get('/api/requests/:id', async(req,res,next)=>{
++    try {
++      const ownerHash=owner(req);
++      if(!isId(req.params.id)||!ownerHash)return res.status(404).json({error:'NOT_FOUND',message:'Booking request not found for this browser.'});
++      let booking=store.findByRequest(ownerHash,req.params.id);
++      if(!booking)return res.status(404).json({error:'NOT_FOUND',message:'Booking request not found for this browser.'});
++      if(['creating','pending'].includes(booking.status)){
++        try{await payments.reconcileBooking(booking.id)}catch(error){logger.warn({code:'RECONCILIATION_PENDING',bookingId:booking.id,reason:error.code||'INTERNAL'})}
++        booking=store.getOwned(booking.id,ownerHash);
++      }
++      return res.json({id:booking.id,date:booking.date,start:booking.start,hours:booking.hours,total:booking.amount,currency:booking.currency,status:booking.status,confirmedAt:booking.confirmedAt,checkoutUrl:booking.status==='pending'?booking.checkoutUrl:null});
++    }catch(error){next(error)}
++  });
++  app.use('/api', (req,res)=>res.status(404).json({error:'NOT_FOUND'}));
++  app.use(express.static(publicDir,{dotfiles:'deny',index:'index.html',etag:true,maxAge:0}));
++  app.use((req,res)=>res.status(404).send('Not found'));
++  app.use((error,req,res,next)=>{
++    if (res.headersSent) return next(error);
++    if (error.type === 'entity.too.large') return res.status(413).json({error:'REQUEST_TOO_LARGE',message:'Request is too large.'});
++    if (error instanceof SyntaxError && error.status===400) return res.status(400).json({error:'INVALID_JSON',message:'Send valid JSON.'});
++    const codes={SLOT_UNAVAILABLE:[409,'That time was just reserved. Choose another start time.'],REQUEST_CONFLICT:[409,'This request ID was already used for different details. Start a new booking.'],GATEWAY_PENDING:[503,'Payment setup is being checked. Do not create another booking; check the existing booking status.'],PENDING_MANUAL_REVIEW:[503,'This payment setup needs studio review. Do not pay again.']};
++    const mapped=codes[error.code];
++    if (error instanceof InputError || mapped || (error.status && error.status<500)) return res.status(error.status||mapped?.[0]||400).json({error:error.code||'REQUEST_FAILED',message:mapped?.[1]||error.message,...(error.bookingId?{bookingId:error.bookingId}:{})});
++    logger.error({code:'REQUEST_FAILED',reason:error.code||'INTERNAL'});
++    return res.status(503).json({error:'SERVICE_UNAVAILABLE',message:'Booking service is temporarily unavailable. Please try again.'});
++  });
++  return app;
++}
+diff --git a/src/config.mjs b/src/config.mjs
+new file mode 100644
+index 0000000..6b351a2
+--- /dev/null
++++ b/src/config.mjs
+@@ -0,0 +1,18 @@
++export function readConfig(env = process.env) {
++  const origin = new URL(env.APP_ORIGIN || 'http://localhost:3000');
++  if (origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password) throw new Error('APP_ORIGIN must be a bare origin.');
++  const production = env.NODE_ENV === 'production';
++  const local = ['localhost','127.0.0.1','[::1]'].includes(origin.hostname);
++  if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && local && !production)) throw new Error('Use HTTPS except for local development.');
++  if (!['true','false'].includes(env.STRIPE_LIVE_MODE || 'false')) throw new Error('STRIPE_LIVE_MODE must be true or false.');
++  const liveMode = env.STRIPE_LIVE_MODE === 'true';
++  const key = env.STRIPE_SECRET_KEY || '';
++  if (!key.startsWith(liveMode ? 'sk_live_' : 'sk_test_') || key.includes('REPLACE_ME')) throw new Error('Set the matching Stripe secret key in the server environment.');
++  if (liveMode && origin.protocol !== 'https:') throw new Error('Live Stripe payments require HTTPS.');
++  if (!/^whsec_[A-Za-z0-9]+$/.test(env.STRIPE_WEBHOOK_SECRET || '') || env.STRIPE_WEBHOOK_SECRET.includes('REPLACE_ME')) throw new Error('Set the webhook endpoint signing secret.');
++  const port = Number(env.PORT || 3000);
++  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT.');
++  const proxyHops = Number(env.TRUST_PROXY_HOPS || 0);
++  if (!Number.isInteger(proxyHops) || proxyHops < 0 || proxyHops > 5) throw new Error('Set an exact trusted proxy hop count from 0 to 5.');
++  return { origin: origin.origin, production, liveMode, secretKey: key, webhookSecret: env.STRIPE_WEBHOOK_SECRET, port, proxyHops, databasePath: env.DATABASE_PATH || './data/bookings.sqlite' };
++}
+diff --git a/src/expire.mjs b/src/expire.mjs
+new file mode 100644
+index 0000000..1f939c0
+--- /dev/null
++++ b/src/expire.mjs
+@@ -0,0 +1,22 @@
++// Staff-only command. Never expose this file as a public HTTP cancellation API.
++import Stripe from 'stripe';
++import { readConfig } from './config.mjs';
++import { BookingStore } from './store.mjs';
++import { createPaymentService } from './payments.mjs';
++import { isId } from './validation.mjs';
++const id=process.argv[2];if(!isId(id))throw new Error('Usage: npm run expire -- BOOKING_UUID');
++const config=readConfig();const store=new BookingStore(config.databasePath);
++const stripe=new Stripe(config.secretKey,{maxNetworkRetries:2,timeout:15_000});
++const service=createPaymentService({stripe,store,origin:config.origin,liveMode:config.liveMode});
++try{
++ const booking=store.get(id);if(!booking)throw new Error('Booking not found.');
++ if(booking.status==='confirmed')throw new Error('Already paid. Handle cancellation and any refund under the studio policy; this command will not release it.');
++ if(booking.status==='payment_review')throw new Error('Manual review required. Resolve the payment in Stripe before any inventory changes.');
++ await service.reconcileBooking(id);
++ const current=store.get(id);
++ if(current.status==='pending'){
++  await stripe.checkout.sessions.expire(current.stripeSessionId);
++  await service.reconcileBooking(id);
++ }
++ console.log({bookingId:id,status:store.get(id).status});
++}finally{store.close()}
+diff --git a/src/payments.mjs b/src/payments.mjs
+new file mode 100644
+index 0000000..00ad346
+--- /dev/null
++++ b/src/payments.mjs
+@@ -0,0 +1,188 @@
++import { createHash, randomUUID } from 'node:crypto';
++import { isBookable, todayInAtlanta, sessionEnd, price, timeLabel } from '../public/booking-core.mjs';
++
++const CREATION_REPLAY_WINDOW_MS = 20 * 60 * 1000;
++const HANDLED_EVENTS = new Set(['checkout.session.completed', 'checkout.session.expired']);
++const TERMINAL = new Set(['confirmed', 'expired', 'payment_review']);
++
++export class PaymentError extends Error {
++  constructor(code, message, status = 503, bookingId = null) {
++    super(message);
++    this.name = 'PaymentError';
++    this.code = code;
++    this.status = status;
++    this.bookingId = bookingId;
++  }
++}
++
++function checkoutUrl(value) {
++  if (typeof value !== 'string') return null;
++  try {
++    const url = new URL(value);
++    if (url.protocol === 'https:' && url.hostname === 'checkout.stripe.com' &&
++        !url.username && !url.password && !url.port) return url.href;
++  } catch { /* A malformed provider URL is never sent to a customer. */ }
++  return null;
++}
++
++export function createPaymentService({ stripe, store, origin, liveMode, clock = Date.now }) {
++  const canonicalOrigin = new URL(origin).origin;
++  if (typeof liveMode !== 'boolean') throw new TypeError('liveMode must be explicit.');
++
++  function result(booking, session = null) {
++    const canContinue = booking.status === 'pending' && (!session || session.status === 'open');
++    return {
++      bookingId: booking.id,
++      status: booking.status,
++      checkoutUrl: canContinue ? checkoutUrl(session?.url ?? booking.checkoutUrl) : null,
++      total: booking.amount,
++      currency: booking.currency,
++    };
++  }
++
++  function validateSession(booking, session) {
++    if (!session || typeof session.id !== 'string' ||
++        (booking.stripeSessionId && session.id !== booking.stripeSessionId) ||
++        session.client_reference_id !== booking.id || session.metadata?.booking_id !== booking.id ||
++        session.mode !== 'payment' || session.livemode !== liveMode ||
++        session.amount_total !== booking.amount || session.currency !== booking.currency ||
++        !['open', 'complete', 'expired'].includes(session.status) ||
++        !['paid', 'unpaid'].includes(session.payment_status) ||
++        (session.payment_status === 'paid' && session.status !== 'complete')) {
++      store.markForReview(booking.id);
++      throw new PaymentError('PAYMENT_VERIFICATION_FAILED',
++        'The payment requires manual verification. The reservation remains held.', 409, booking.id);
++    }
++    if (session.status === 'open' && !checkoutUrl(session.url)) {
++      store.markForReview(booking.id);
++      throw new PaymentError('PAYMENT_VERIFICATION_FAILED',
++        'The payment provider returned an unexpected checkout address.', 409, booking.id);
++    }
++    return session;
++  }
++
++  async function retrieve(booking) {
++    let session;
++    try { session = await stripe.checkout.sessions.retrieve(booking.stripeSessionId); }
++    catch {
++      throw new PaymentError('GATEWAY_PENDING',
++        'Payment status is temporarily unavailable. The reservation remains held.', 503, booking.id);
++    }
++    return validateSession(booking, session);
++  }
++
++  function apply(booking, session, eventId = null) {
++    return store.applySession({
++      bookingId: booking.id, sessionId: session.id,
++      paymentStatus: session.payment_status, sessionStatus: session.status,
++      amount: session.amount_total, currency: session.currency, eventId, now: clock(),
++    }).booking;
++  }
++
++  async function createAndAttach(booking) {
++    if (TERMINAL.has(booking.status)) return result(booking);
++    if (booking.stripeSessionId) {
++      const session = await retrieve(booking);
++      return result(apply(booking, session), session);
++    }
++    if (clock() - booking.createdAt >= CREATION_REPLAY_WINDOW_MS || clock() < booking.createdAt) {
++      store.markForReview(booking.id);
++      throw new PaymentError('PENDING_MANUAL_REVIEW',
++        'Checkout creation needs staff reconciliation. The reservation remains held.', 409, booking.id);
++    }
++    let session;
++    try {
++      session = await stripe.checkout.sessions.create(booking.checkoutParams, {
++        idempotencyKey: `kyyba-checkout-${booking.id}`,
++      });
++    } catch {
++      // A timeout does not prove that Stripe failed to create a payable Session.
++      throw new PaymentError('GATEWAY_PENDING',
++        'Checkout is being reconciled. Retry this booking; do not create another payment.', 503, booking.id);
++    }
++    validateSession(booking, session);
++    const attached = store.attachSession(booking.id, session);
++    return result(apply(attached, session), session);
++  }
++
++  async function createCheckout(input, ownerHash) {
++    const normalized = {
++      date: input.date, start: input.start, hours: input.hours,
++      name: input.name, email: input.email, notes: input.notes ?? '',
++    };
++    try {
++      if (!isBookable(normalized.date, todayInAtlanta(new Date(clock())))) throw new RangeError();
++      sessionEnd(normalized.start, normalized.hours);
++      price(normalized.hours);
++    } catch {
++      throw new PaymentError('INVALID_BOOKING', 'Choose an upcoming Monday and a valid 2–8 hour session.', 400);
++    }
++    const id = randomUUID();
++    const amount = normalized.hours * 5000;
++    const now = clock();
++    const checkoutParams = {
++      mode: 'payment', payment_method_types: ['card'],
++      customer_email: normalized.email,
++      client_reference_id: id, metadata: { booking_id: id },
++      line_items: [{
++        quantity: 1,
++        price_data: {
++          currency: 'usd', unit_amount: amount,
++          product_data: {
++            name: 'KYYBA Monday Madness',
++            description: `${normalized.date} · ${timeLabel(normalized.start)} · ${normalized.hours} hours · Atlanta time · recording with engineer support`,
++          },
++        },
++      }],
++      automatic_tax: { enabled: false },
++      adaptive_pricing: { enabled: false },
++      allow_promotion_codes: false,
++      expires_at: Math.floor(now / 1000) + 3600,
++      success_url: `${canonicalOrigin}/?booking=${id}`,
++      cancel_url: `${canonicalOrigin}/?booking=${id}&checkout=cancelled`,
++    };
++    const payloadHash = createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
++    const { booking } = store.reserve({
++      id, ownerHash, requestId: input.requestId, payloadHash, ...normalized,
++      amount, currency: 'usd', createdAt: now, checkoutParams,
++    });
++    return createAndAttach(booking);
++  }
++
++  async function handleWebhook(event) {
++    if (!HANDLED_EVENTS.has(event?.type)) return { received: true, ignored: true };
++    const eventSession = event.data?.object;
++    const bookingId = eventSession?.metadata?.booking_id;
++    if (typeof bookingId !== 'string' || !bookingId) return { received: true, ignored: true };
++    const booking = store.get(bookingId);
++    if (!booking) return { received: true, ignored: true };
++    if (typeof event.id !== 'string' || !event.id || event.livemode !== liveMode ||
++        typeof eventSession.id !== 'string' ||
++        (booking.stripeSessionId && booking.stripeSessionId !== eventSession.id)) {
++      throw new PaymentError('PAYMENT_VERIFICATION_FAILED',
++        'The payment event does not match this reservation.', 409, booking.id);
++    }
++    let session;
++    try { session = await stripe.checkout.sessions.retrieve(eventSession.id); }
++    catch {
++      throw new PaymentError('GATEWAY_PENDING',
++        'The payment provider is temporarily unavailable; retry this event.', 503, booking.id);
++    }
++    validateSession(booking, session);
++    if (session.id !== eventSession.id) {
++      store.markForReview(booking.id);
++      throw new PaymentError('PAYMENT_VERIFICATION_FAILED', 'The payment event has an unexpected Session.', 409, booking.id);
++    }
++    const updated = apply(booking, session, event.id);
++    return { received: true, bookingId: updated.id, status: updated.status };
++  }
++
++  async function reconcileBooking(id) {
++    const booking = store.get(id);
++    if (!booking) throw new PaymentError('NOT_FOUND', 'Booking not found.', 404);
++    if (TERMINAL.has(booking.status)) return result(booking);
++    return createAndAttach(booking);
++  }
++
++  return { createCheckout, handleWebhook, reconcileBooking };
++}
+diff --git a/src/reconcile.mjs b/src/reconcile.mjs
+new file mode 100644
+index 0000000..f27899d
+--- /dev/null
++++ b/src/reconcile.mjs
+@@ -0,0 +1,10 @@
++import Stripe from 'stripe';
++import { readConfig } from './config.mjs';
++import { BookingStore } from './store.mjs';
++import { createPaymentService } from './payments.mjs';
++const config=readConfig();const store=new BookingStore(config.databasePath);
++const stripe=new Stripe(config.secretKey,{maxNetworkRetries:2,timeout:15_000});
++const service=createPaymentService({stripe,store,origin:config.origin,liveMode:config.liveMode});
++let failures=0;
++try{for(const booking of store.pendingRecovery(500)){try{await service.reconcileBooking(booking.id);console.log({bookingId:booking.id,status:store.get(booking.id).status})}catch(error){failures++;console.error({bookingId:booking.id,code:error.code||'FAILED'})}}}finally{store.close()}
++if(failures)process.exitCode=1;
+diff --git a/src/server.mjs b/src/server.mjs
+new file mode 100644
+index 0000000..a87c95c
+--- /dev/null
++++ b/src/server.mjs
+@@ -0,0 +1,25 @@
++import Stripe from 'stripe';
++import { dirname } from 'node:path';
++import { mkdirSync } from 'node:fs';
++import { readConfig } from './config.mjs';
++import { BookingStore } from './store.mjs';
++import { createPaymentService } from './payments.mjs';
++import { createApp } from './app.mjs';
++
++const config = readConfig();
++mkdirSync(dirname(config.databasePath), {recursive:true,mode:0o700});
++process.umask(0o077);
++const store = new BookingStore(config.databasePath);
++const stripe = new Stripe(config.secretKey, {maxNetworkRetries:2,timeout:15_000});
++const payments = createPaymentService({stripe,store,origin:config.origin,liveMode:config.liveMode});
++const app = createApp({config,stripe,store,payments});
++const server = app.listen(config.port,()=>console.log(`KYYBA booking server started in ${config.liveMode?'LIVE':'TEST'} mode on port ${config.port}.`));
++server.requestTimeout=30_000;server.headersTimeout=15_000;
++let reconciling=false;
++const timer=setInterval(async()=>{
++  if(reconciling)return;reconciling=true;
++  try {for(const b of store.pendingRecovery(25)){try{await payments.reconcileBooking(b.id)}catch(e){console.warn({code:'BOOKING_RECONCILIATION_PENDING',bookingId:b.id,reason:e.code||'INTERNAL'})}}}
++  finally{reconciling=false}
++},60_000);
++timer.unref();
++for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>{clearInterval(timer);server.close(()=>{store.close();process.exit(0)});setTimeout(()=>process.exit(1),10_000).unref()});
+diff --git a/src/store.mjs b/src/store.mjs
+new file mode 100644
+index 0000000..8a62931
+--- /dev/null
++++ b/src/store.mjs
+@@ -0,0 +1,270 @@
++import { DatabaseSync } from 'node:sqlite';
++
++function failure(code, message) {
++  const error = new Error(message);
++  error.code = code;
++  return error;
++}
++
++function bookingFromRow(row) {
++  if (!row) return null;
++  return {
++    id: row.id,
++    ownerHash: row.owner_hash,
++    requestId: row.request_id,
++    payloadHash: row.payload_hash,
++    date: row.date,
++    start: row.start,
++    hours: row.hours,
++    name: row.name,
++    email: row.email,
++    notes: row.notes,
++    amount: row.amount,
++    currency: row.currency,
++    createdAt: row.created_at,
++    stripeSessionId: row.stripe_session_id,
++    checkoutUrl: row.checkout_url,
++    status: row.status,
++    confirmedAt: row.confirmed_at,
++    checkoutParams: JSON.parse(row.checkout_params),
++  };
++}
++
++/**
++ * Durable, single-disk booking storage. Every occupied half-hour has a unique
++ * row. Transactions never span Stripe/network calls. Provider-verified expiry,
++ * rather than a local timer, releases unpaid reservations.
++ */
++export class BookingStore {
++  constructor(file = ':memory:') {
++    this.db = new DatabaseSync(file);
++    this.db.exec(`
++      PRAGMA busy_timeout = 5000;
++      PRAGMA journal_mode = WAL;
++      PRAGMA foreign_keys = ON;
++      CREATE TABLE IF NOT EXISTS bookings (
++        id TEXT PRIMARY KEY,
++        owner_hash TEXT NOT NULL,
++        request_id TEXT NOT NULL,
++        payload_hash TEXT NOT NULL,
++        date TEXT NOT NULL,
++        start INTEGER NOT NULL CHECK(start >= 540 AND start % 30 = 0),
++        hours INTEGER NOT NULL CHECK(hours BETWEEN 2 AND 8),
++        name TEXT NOT NULL,
++        email TEXT NOT NULL,
++        notes TEXT NOT NULL DEFAULT '',
++        amount INTEGER NOT NULL CHECK(amount = hours * 5000),
++        currency TEXT NOT NULL CHECK(currency = 'usd'),
++        created_at INTEGER NOT NULL,
++        stripe_session_id TEXT UNIQUE,
++        checkout_url TEXT,
++        status TEXT NOT NULL DEFAULT 'creating'
++          CHECK(status IN ('creating','pending','confirmed','expired','payment_review')),
++        confirmed_at INTEGER,
++        checkout_params TEXT NOT NULL,
++        UNIQUE(owner_hash, request_id),
++        CHECK(start + hours * 60 <= 1320)
++      ) STRICT;
++      CREATE TABLE IF NOT EXISTS occupancy (
++        date TEXT NOT NULL,
++        minute INTEGER NOT NULL CHECK(minute >= 540 AND minute < 1320 AND minute % 30 = 0),
++        booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
++        PRIMARY KEY(date, minute)
++      ) STRICT;
++      CREATE INDEX IF NOT EXISTS occupancy_booking ON occupancy(booking_id);
++      CREATE TABLE IF NOT EXISTS processed_events (
++        event_id TEXT PRIMARY KEY,
++        booking_id TEXT NOT NULL REFERENCES bookings(id),
++        session_id TEXT NOT NULL,
++        processed_at INTEGER NOT NULL
++      ) STRICT;
++      CREATE TABLE IF NOT EXISTS notification_outbox (
++        booking_id TEXT PRIMARY KEY REFERENCES bookings(id),
++        type TEXT NOT NULL CHECK(type = 'booking_confirmed'),
++        payload TEXT NOT NULL,
++        created_at INTEGER NOT NULL,
++        delivered_at INTEGER
++      ) STRICT;
++      CREATE INDEX IF NOT EXISTS bookings_recovery ON bookings(status, created_at);
++    `);
++  }
++
++  transaction(callback) {
++    this.db.exec('BEGIN IMMEDIATE');
++    try {
++      const result = callback();
++      this.db.exec('COMMIT');
++      return result;
++    } catch (error) {
++      this.db.exec('ROLLBACK');
++      throw error;
++    }
++  }
++
++  get(id) {
++    return bookingFromRow(this.db.prepare('SELECT * FROM bookings WHERE id = ?').get(id));
++  }
++
++  getOwned(id, ownerHash) {
++    return bookingFromRow(this.db.prepare('SELECT * FROM bookings WHERE id = ? AND owner_hash = ?').get(id, ownerHash));
++  }
++
++  findByRequest(ownerHash, requestId) {
++    return bookingFromRow(this.db.prepare('SELECT * FROM bookings WHERE owner_hash = ? AND request_id = ?').get(ownerHash, requestId));
++  }
++
++  reserve(input) {
++    return this.transaction(() => {
++      const existing = this.findByRequest(input.ownerHash, input.requestId);
++      if (existing) {
++        if (existing.payloadHash !== input.payloadHash) {
++          throw failure('REQUEST_CONFLICT', 'This request key was already used for different booking details.');
++        }
++        return { booking: existing, created: false };
++      }
++      // Validate before loops or writes; the database repeats critical invariants.
++      if (!Number.isInteger(input.start) || !Number.isInteger(input.hours) ||
++          input.start < 540 || input.start % 30 !== 0 || input.hours < 2 ||
++          input.hours > 8 || input.start + input.hours * 60 > 1320 ||
++          input.amount !== input.hours * 5000 || input.currency !== 'usd') {
++        throw failure('INVALID_BOOKING', 'Invalid session time, duration, or server price.');
++      }
++      const overlap = this.db.prepare(`
++        SELECT booking_id FROM occupancy
++        WHERE date = ? AND minute >= ? AND minute < ? LIMIT 1
++      `).get(input.date, input.start, input.start + input.hours * 60);
++      if (overlap) throw failure('SLOT_UNAVAILABLE', 'That session overlaps an existing reservation.');
++      if (this.get(input.id)) throw failure('BOOKING_CONFLICT', 'The booking ID already exists.');
++      this.db.prepare(`
++        INSERT INTO bookings
++        (id, owner_hash, request_id, payload_hash, date, start, hours, name,
++         email, notes, amount, currency, created_at, checkout_params)
++        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
++      `).run(input.id, input.ownerHash, input.requestId, input.payloadHash,
++        input.date, input.start, input.hours, input.name, input.email,
++        input.notes ?? '', input.amount, input.currency, input.createdAt,
++        JSON.stringify(input.checkoutParams));
++      const occupy = this.db.prepare('INSERT INTO occupancy(date, minute, booking_id) VALUES (?, ?, ?)');
++      for (let minute = input.start; minute < input.start + input.hours * 60; minute += 30) {
++        occupy.run(input.date, minute, input.id);
++      }
++      return { booking: this.get(input.id), created: true };
++    });
++  }
++
++  attachSession(id, session) {
++    return this.transaction(() => {
++      const booking = this.get(id);
++      if (!booking) throw failure('NOT_FOUND', 'Booking not found.');
++      this.checkSession(booking, session.id);
++      this.db.prepare(`
++        UPDATE bookings SET stripe_session_id = ?, checkout_url = COALESCE(?, checkout_url),
++        status = CASE WHEN status = 'creating' THEN 'pending' ELSE status END
++        WHERE id = ?
++      `).run(session.id, session.url ?? null, id);
++      return this.get(id);
++    });
++  }
++
++  checkSession(booking, sessionId) {
++    if (typeof sessionId !== 'string' || !sessionId) throw failure('INVALID_SESSION', 'A verified Checkout Session ID is required.');
++    if (booking.stripeSessionId && booking.stripeSessionId !== sessionId) {
++      throw failure('SESSION_CONFLICT', 'The Checkout Session does not match this booking.');
++    }
++    if (!booking.stripeSessionId && booking.status !== 'creating') {
++      throw failure('SESSION_CONFLICT', 'A Checkout Session cannot be rebound to this booking.');
++    }
++  }
++
++  applySession({ bookingId, sessionId, paymentStatus, sessionStatus, amount, currency, eventId = null, now = Date.now() }) {
++    return this.transaction(() => {
++      const booking = this.get(bookingId);
++      if (!booking) throw failure('NOT_FOUND', 'Booking not found.');
++      this.checkSession(booking, sessionId);
++      if (eventId) {
++        const event = this.db.prepare('SELECT * FROM processed_events WHERE event_id = ?').get(eventId);
++        if (event) {
++          if (event.booking_id !== bookingId || event.session_id !== sessionId) {
++            throw failure('EVENT_CONFLICT', 'This event was already associated with a different booking.');
++          }
++          return { booking, duplicate: true };
++        }
++      }
++      let status = booking.status;
++      let confirmedAt = booking.confirmedAt;
++      if (paymentStatus === 'paid' && status !== 'confirmed' && status !== 'payment_review') {
++        const count = this.db.prepare(`
++          SELECT COUNT(*) AS count FROM occupancy
++          WHERE booking_id = ? AND date = ? AND minute >= ? AND minute < ?
++        `).get(bookingId, booking.date, booking.start, booking.start + booking.hours * 60).count;
++        if (amount !== booking.amount || currency !== booking.currency || count !== booking.hours * 2) {
++          status = 'payment_review';
++        } else {
++          status = 'confirmed';
++          confirmedAt = now;
++          this.db.prepare(`
++            INSERT INTO notification_outbox (booking_id, type, payload, created_at)
++            VALUES (?, 'booking_confirmed', ?, ?) ON CONFLICT(booking_id) DO NOTHING
++          `).run(bookingId, JSON.stringify({
++            id: booking.id, date: booking.date, start: booking.start,
++            hours: booking.hours, email: booking.email,
++          }), now);
++        }
++      } else if (sessionStatus === 'expired' && paymentStatus === 'unpaid' &&
++          (status === 'creating' || status === 'pending')) {
++        status = 'expired';
++        this.db.prepare('DELETE FROM occupancy WHERE booking_id = ?').run(bookingId);
++      } else if (status === 'creating') {
++        status = 'pending';
++      }
++      this.db.prepare(`
++        UPDATE bookings SET stripe_session_id = ?, status = ?, confirmed_at = ? WHERE id = ?
++      `).run(sessionId, status, confirmedAt, bookingId);
++      if (eventId) this.db.prepare(`
++        INSERT INTO processed_events (event_id, booking_id, session_id, processed_at) VALUES (?, ?, ?, ?)
++      `).run(eventId, bookingId, sessionId, now);
++      return { booking: this.get(bookingId), duplicate: false };
++    });
++  }
++
++  listActive(date) {
++    return this.db.prepare(`
++      SELECT b.id, b.start, b.hours, b.status FROM bookings b
++      WHERE b.date = ? AND EXISTS (SELECT 1 FROM occupancy o WHERE o.booking_id = b.id)
++      ORDER BY b.start, b.id
++    `).all(date).map(row => ({ ...row }));
++  }
++
++  pendingRecovery(limit = 50) {
++    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw failure('INVALID_LIMIT', 'Recovery limit must be 1–1000.');
++    return this.db.prepare(`
++      SELECT * FROM bookings WHERE status IN ('creating', 'pending') ORDER BY created_at, id LIMIT ?
++    `).all(limit).map(bookingFromRow);
++  }
++
++  /** Remove uncertain checkout/payment states from automatic retries without freeing inventory. */
++  markForReview(id) {
++    return this.transaction(() => {
++      const booking = this.get(id);
++      if (!booking) throw failure('NOT_FOUND', 'Booking not found.');
++      this.db.prepare(`
++        UPDATE bookings SET status = 'payment_review' WHERE id = ? AND status IN ('creating', 'pending')
++      `).run(id);
++      return this.get(id);
++    });
++  }
++
++  listOutbox(limit = 50) {
++    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw failure('INVALID_LIMIT', 'Outbox limit must be 1–1000.');
++    return this.db.prepare(`
++      SELECT * FROM notification_outbox ORDER BY created_at, booking_id LIMIT ?
++    `).all(limit).map(row => ({
++      bookingId: row.booking_id, type: row.type, payload: JSON.parse(row.payload),
++      createdAt: row.created_at, deliveredAt: row.delivered_at,
++    }));
++  }
++
++  close() { this.db.close(); }
++}
++
++export default BookingStore;
+diff --git a/src/validation.mjs b/src/validation.mjs
+new file mode 100644
+index 0000000..c240214
+--- /dev/null
++++ b/src/validation.mjs
+@@ -0,0 +1,36 @@
++import { isBookable, parseDate, sessionEnd, todayInAtlanta } from '../public/booking-core.mjs';
++
++export class InputError extends Error {
++  constructor(message, code = 'INVALID_INPUT', status = 400) {
++    super(message); this.code = code; this.status = status;
++  }
++}
++const allowed = new Set(['date', 'start', 'hours', 'name', 'email', 'notes', 'requestId']);
++export const isId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
++
++export function validateDate(value, now = new Date()) {
++  try {
++    if (!isBookable(value, todayInAtlanta(now))) throw new Error();
++    const days = (parseDate(value) - parseDate(todayInAtlanta(now))) / 86_400_000;
++    if (days > 365) throw new Error();
++    return value;
++  } catch { throw new InputError('Choose a future Monday within the next year.'); }
++}
++export function validateCheckout(body, now = new Date()) {
++  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !allowed.has(k))) {
++    throw new InputError('Send only the documented booking fields. Prices and currency are calculated by the server.');
++  }
++  const date = validateDate(body.date, now);
++  try { sessionEnd(body.start, body.hours); }
++  catch { throw new InputError('Choose 2–8 whole hours, starting on a half hour between 9 AM and 8 PM and finishing by 10 PM.'); }
++  if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 100 || /[\u0000-\u001f\u007f]/.test(body.name)) throw new InputError('Enter a name of 1–100 characters.');
++  if (typeof body.email !== 'string' || body.email.length > 200 || /[\u0000-\u001f\u007f]/.test(body.email) || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(body.email)) throw new InputError('Enter a valid email address.');
++  if (body.notes !== undefined && (typeof body.notes !== 'string' || body.notes.length > 1000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(body.notes))) throw new InputError('Session notes must be at most 1,000 characters.');
++  if (!isId(body.requestId)) throw new InputError('Use a UUID v4 requestId.');
++  return { date, start: body.start, hours: body.hours, name: body.name.trim(), email: body.email.trim().toLowerCase(), notes: (body.notes || '').trim(), requestId: body.requestId };
++}
++export function validateHours(value) {
++  const hours = Number(value);
++  if (!Number.isInteger(hours) || hours < 2 || hours > 8 || String(hours) !== value) throw new InputError('Choose 2–8 whole hours.');
++  return hours;
++}
+diff --git a/test/config.test.mjs b/test/config.test.mjs
+new file mode 100644
+index 0000000..c33a056
+--- /dev/null
++++ b/test/config.test.mjs
+@@ -0,0 +1,9 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readConfig } from '../src/config.mjs';
++const base={APP_ORIGIN:'http://localhost:3000',STRIPE_SECRET_KEY:'sk_test_unit',STRIPE_WEBHOOK_SECRET:'whsec_unit',STRIPE_LIVE_MODE:'false'};
++test('configuration refuses missing or mode-mismatched secrets and live insecure origins',()=>{
++ assert.equal(readConfig(base).liveMode,false);
++ for(const changes of [{STRIPE_SECRET_KEY:''},{STRIPE_WEBHOOK_SECRET:'whsec_REPLACE_ME'},{STRIPE_LIVE_MODE:'true'},{APP_ORIGIN:'http://example.com'},{NODE_ENV:'production'},{APP_ORIGIN:'https://example.com/success'},{TRUST_PROXY_HOPS:'true'}])assert.throws(()=>readConfig({...base,...changes}));
++ assert.equal(readConfig({...base,APP_ORIGIN:'https://studio.example',NODE_ENV:'production'}).origin,'https://studio.example');
++});
+diff --git a/test/http.test.mjs b/test/http.test.mjs
+new file mode 100644
+index 0000000..5745503
+--- /dev/null
++++ b/test/http.test.mjs
+@@ -0,0 +1,90 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import { createServer } from 'node:http';
++import Stripe from 'stripe';
++import { createApp } from '../src/app.mjs';
++import { BookingStore } from '../src/store.mjs';
++import { createPaymentService } from '../src/payments.mjs';
++import { nextMonday } from '../public/booking-core.mjs';
++
++const origin='http://localhost:3000', secret='whsec_unitsecret';
++async function setup(t){
++  const store=new BookingStore();const sessions=new Map();const sessionKeys=new Map();let count=0;
++  const realStripe=new Stripe('sk_test_unit');
++  const stripe={webhooks:realStripe.webhooks,checkout:{sessions:{
++    async create(params,{idempotencyKey}){
++      if(sessionKeys.has(idempotencyKey))return sessions.get(sessionKeys.get(idempotencyKey));
++      const id=`cs_test_${++count}`;const session={id,url:`https://checkout.stripe.com/c/pay/${id}`,status:'open',payment_status:'unpaid',amount_total:params.line_items[0].price_data.unit_amount,currency:'usd',metadata:params.metadata,client_reference_id:params.client_reference_id,mode:'payment',livemode:false};
++      sessions.set(id,session);sessionKeys.set(idempotencyKey,id);return session;
++    },
++    async retrieve(id){const session=sessions.get(id);if(!session)throw new Error('missing');return session;}
++  }}};
++  const payments=createPaymentService({stripe,store,origin,liveMode:false});
++  const config={origin,liveMode:false,webhookSecret:secret,proxyHops:0};
++  const app=createApp({config,stripe,store,payments,logger:{warn(){},error(){}}});
++  const server=createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
++  const url=`http://127.0.0.1:${server.address().port}`;
++  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(()=>{store.close();resolve()})}));
++  const boot=await fetch(url+'/api/bootstrap');const cookie=boot.headers.get('set-cookie').split(';')[0];
++  const post=(body,headers={})=>fetch(url+'/api/checkout',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie,...headers},body:JSON.stringify(body)});
++  const input=()=>({date:nextMonday(),start:540,hours:2,name:'Test Artist',email:'artist@example.test',notes:'',requestId:randomUUID()});
++  return{store,stripe,sessions,post,input,url,cookie,realStripe};
++}
++
++test('bootstrap cookie and CSP protect the browser session without exposing secrets',async t=>{
++ const s=await setup(t);const response=await fetch(s.url+'/api/bootstrap');
++ assert.match(response.headers.get('set-cookie'),/HttpOnly/);assert.match(response.headers.get('set-cookie'),/SameSite=Lax/);
++ assert.equal(response.headers.get('cache-control'),'no-store');
++ const json=await response.json();assert.equal(json.testMode,true);assert.equal(json.rate,50);assert.equal('secretKey' in json,false);
++ const page=await fetch(s.url+'/');assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);assert.equal(page.headers.get('x-content-type-options'),'nosniff');
++});
++
++test('checkout rejects CSRF, missing session, malformed fields, and tampered prices',async t=>{
++ const s=await setup(t);assert.equal((await s.post(s.input(),{Origin:'https://evil.example'})).status,403);
++ assert.equal((await s.post(s.input(),{Cookie:''})).status,401);
++ assert.equal((await s.post({...s.input(),amount:1})).status,400);
++ assert.equal((await s.post({...s.input(),hours:1})).status,400);
++ assert.equal((await s.post({...s.input(),start:541})).status,400);
++ assert.equal((await s.post({...s.input(),email:'bad\u0000@example.test'})).status,400);
++ assert.equal((await s.post({...s.input(),date:'2020-01-06'})).status,400);
++ assert.equal(s.store.listActive(nextMonday()).length,0);
++});
++
++test('checkout uses server price; replay is stable, overlapping request is rejected, and status is private',async t=>{
++ const s=await setup(t);const body=s.input();const response=await s.post(body);assert.equal(response.status,201);const data=await response.json();
++ assert.equal(data.total,10000);assert.equal(data.status,'pending');assert.match(data.checkoutUrl,/^https:\/\/checkout\.stripe\.com\//);
++ const retry=await(await s.post(body)).json();assert.equal(retry.bookingId,data.bookingId);
++ assert.equal((await s.post({...body,notes:'different'})).status,409);
++ assert.equal((await s.post(s.input())).status,409);
++ const unowned=await fetch(s.url+'/api/bookings/'+data.bookingId);assert.equal(unowned.status,404);
++ const owned=await(await fetch(s.url+'/api/bookings/'+data.bookingId,{headers:{Cookie:s.cookie}})).json();assert.equal(owned.status,'pending');assert.equal('email' in owned,false);
++ const recovered=await(await fetch(s.url+'/api/requests/'+body.requestId,{headers:{Cookie:s.cookie}})).json();assert.equal(recovered.id,data.bookingId);
++ assert.equal((await fetch(s.url+'/api/requests/'+body.requestId)).status,404);
++ // Merely opening the return URL must not confirm payment.
++ await fetch(s.url+'/?booking='+data.bookingId,{headers:{Cookie:s.cookie}});assert.equal(s.store.get(data.bookingId).status,'pending');
++});
++
++test('a real signature is required; verified payment confirms once and resists out-of-order expiry',async t=>{
++ const s=await setup(t);const booked=await(await s.post(s.input())).json();const booking=s.store.get(booked.bookingId);const session=s.sessions.get(booking.stripeSessionId);session.status='complete';session.payment_status='paid';
++ const event={id:'evt_paid_test',type:'checkout.session.completed',livemode:false,data:{object:{id:session.id,metadata:session.metadata}}};
++ const raw=JSON.stringify(event);
++ const send=(body,signature)=>fetch(s.url+'/api/stripe/webhook',{method:'POST',headers:{'Content-Type':'application/json','Stripe-Signature':signature},body});
++ assert.equal((await send(raw,'forged')).status,400);assert.equal(s.store.get(booking.id).status,'pending');
++ const signature=s.realStripe.webhooks.generateTestHeaderString({payload:raw,secret});
++ assert.equal((await send(raw+' ',signature)).status,400);
++ assert.equal((await send(raw,signature)).status,200);assert.equal(s.store.get(booking.id).status,'confirmed');
++ assert.equal((await send(raw,signature)).status,200);assert.equal(s.store.listOutbox().length,1);
++ const expired={...event,id:'evt_old_expiry',type:'checkout.session.expired'};const old=JSON.stringify(expired);
++ assert.equal((await send(old,s.realStripe.webhooks.generateTestHeaderString({payload:old,secret}))).status,200);
++ assert.equal(s.store.get(booking.id).status,'confirmed');assert.equal(s.store.listActive(booking.date).length,1);
++});
++
++test('only verified provider expiry releases an unpaid booking',async t=>{
++ const s=await setup(t);const data=await(await s.post(s.input())).json();const booking=s.store.get(data.bookingId);
++ await fetch(s.url+'/?booking='+booking.id+'&checkout=cancelled',{headers:{Cookie:s.cookie}});assert.equal(s.store.listActive(booking.date).length,1);
++ const session=s.sessions.get(booking.stripeSessionId);session.status='expired';
++ const event={id:'evt_expired_test',type:'checkout.session.expired',livemode:false,data:{object:{id:session.id,metadata:session.metadata}}};const raw=JSON.stringify(event);
++ const signature=s.realStripe.webhooks.generateTestHeaderString({payload:raw,secret});
++ const res=await fetch(s.url+'/api/stripe/webhook',{method:'POST',headers:{'Content-Type':'application/json','Stripe-Signature':signature},body:raw});assert.equal(res.status,200);assert.equal(s.store.get(booking.id).status,'expired');assert.equal(s.store.listActive(booking.date).length,0);
++});
+diff --git a/test/payments.test.mjs b/test/payments.test.mjs
+new file mode 100644
+index 0000000..0877005
+--- /dev/null
++++ b/test/payments.test.mjs
+@@ -0,0 +1,215 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import { BookingStore } from '../src/store.mjs';
++import { createPaymentService } from '../src/payments.mjs';
++
++const NOW = Date.parse('2026-11-20T15:00:00Z');
++const OWNER = 'a'.repeat(64);
++const input = (changes = {}) => ({
++  date: '2026-11-23', start: 780, hours: 2,
++  name: 'Test Artist', email: 'artist@example.test', notes: '', requestId: randomUUID(),
++  ...changes,
++});
++
++function setup(t) {
++  const store = new BookingStore();
++  t.after(() => store.close());
++  let now = NOW;
++  const sessions = new Map();
++  const requests = [];
++  const savedByKey = new Map();
++  let createFailure = false;
++  let loseCreateResponse = false;
++  let retrieveFailure = false;
++  const stripe = { checkout: { sessions: {
++    async create(params, options) {
++      requests.push({ params: structuredClone(params), options: structuredClone(options) });
++      if (createFailure) throw new Error('provider unavailable');
++      if (savedByKey.has(options.idempotencyKey)) return structuredClone(savedByKey.get(options.idempotencyKey));
++      const id = `cs_test_${randomUUID()}`;
++      const session = {
++        id, mode: params.mode, client_reference_id: params.client_reference_id,
++        metadata: params.metadata, livemode: false,
++        amount_total: params.line_items[0].price_data.unit_amount,
++        currency: params.line_items[0].price_data.currency,
++        url: `https://checkout.stripe.com/c/pay/${id}`, status: 'open', payment_status: 'unpaid',
++      };
++      sessions.set(id, session); savedByKey.set(options.idempotencyKey, session);
++      if (loseCreateResponse) throw new Error('network timeout after provider acceptance');
++      return structuredClone(session);
++    },
++    async retrieve(id) {
++      if (retrieveFailure) throw new Error('provider unavailable');
++      if (!sessions.has(id)) throw new Error('No such Session');
++      return structuredClone(sessions.get(id));
++    },
++  } } };
++  const service = createPaymentService({ stripe, store, origin: 'https://studio.example', liveMode: false, clock: () => now });
++  const event = (booking, type = 'checkout.session.completed', id = `evt_${randomUUID()}`) => ({
++    id, type, livemode: false,
++    data: { object: { id: booking.stripeSessionId, metadata: { booking_id: booking.id } } },
++  });
++  return {
++    store, stripe, service, sessions, requests, event,
++    clock: value => { now = value; },
++    createFails: value => { createFailure = value; },
++    loseResponse: value => { loseCreateResponse = value; },
++    retrieveFails: value => { retrieveFailure = value; },
++  };
++}
++
++test('Checkout amount and return URLs come only from server booking rules', async t => {
++  const s = setup(t);
++  const result = await s.service.createCheckout(input({ amount: 1, currency: 'xxx', success_url: 'https://attacker.example' }), OWNER);
++  const params = s.requests[0].params;
++  assert.equal(result.total, 10000);
++  assert.equal(params.line_items[0].price_data.unit_amount, 10000);
++  assert.deepEqual(params.payment_method_types, ['card']);
++  assert.equal(params.adaptive_pricing.enabled, false);
++  assert.equal(params.automatic_tax.enabled, false);
++  assert.equal(params.allow_promotion_codes, false);
++  assert.equal(params.expires_at, NOW / 1000 + 3600);
++  assert.equal(params.success_url, `https://studio.example/?booking=${result.bookingId}`);
++  assert.equal(result.status, 'pending');
++  assert.match(result.checkoutUrl, /^https:\/\/checkout\.stripe\.com\//);
++  assert.equal(s.store.get(result.bookingId).status, 'pending');
++});
++
++test('successful request replay uses one reservation and one payable Session', async t => {
++  const s = setup(t); const data = input();
++  const a = await s.service.createCheckout(data, OWNER);
++  const b = await s.service.createCheckout(data, OWNER);
++  assert.equal(a.bookingId, b.bookingId);
++  assert.equal(a.checkoutUrl, b.checkoutUrl);
++  assert.equal(s.requests.length, 1);
++  assert.equal(s.store.listActive(data.date).length, 1);
++  await assert.rejects(s.service.createCheckout({ ...data, hours: 3 }, OWNER), { code: 'REQUEST_CONFLICT' });
++});
++
++test('uncertain creation retains its hold and replays identical persisted parameters', async t => {
++  const s = setup(t); const data = input(); s.createFails(true);
++  let id;
++  await assert.rejects(s.service.createCheckout(data, OWNER), error => {
++    assert.equal(error.code, 'GATEWAY_PENDING'); id = error.bookingId; return true;
++  });
++  assert.equal(s.store.get(id).status, 'creating');
++  assert.equal(s.store.listActive(data.date).length, 1);
++  s.clock(NOW + 10 * 60 * 1000); s.createFails(false);
++  const recovered = await s.service.createCheckout(data, OWNER);
++  assert.equal(recovered.bookingId, id);
++  assert.deepEqual(s.requests[0], s.requests[1]);
++  assert.equal(recovered.status, 'pending');
++});
++
++test('a lost response after Stripe acceptance recovers the existing payable Session', async t => {
++  const s = setup(t); const data = input(); s.loseResponse(true);
++  await assert.rejects(s.service.createCheckout(data, OWNER), { code: 'GATEWAY_PENDING' });
++  assert.equal(s.sessions.size, 1);
++  const originalSession = [...s.sessions.values()][0];
++  const recovered = await s.service.createCheckout(data, OWNER);
++  assert.equal(s.sessions.size, 1);
++  assert.equal(s.store.get(recovered.bookingId).stripeSessionId, originalSession.id);
++  assert.equal(s.store.listActive(data.date).length, 1);
++  assert.deepEqual(s.requests[0], s.requests[1]);
++});
++
++test('old unresolved creation fails closed instead of recreating a charge or freeing inventory', async t => {
++  const s = setup(t); const data = input(); s.createFails(true);
++  await assert.rejects(s.service.createCheckout(data, OWNER), { code: 'GATEWAY_PENDING' });
++  const booking = s.store.findByRequest(OWNER, data.requestId);
++  s.clock(NOW + 21 * 60 * 1000); s.createFails(false);
++  await assert.rejects(s.service.reconcileBooking(booking.id), { code: 'PENDING_MANUAL_REVIEW' });
++  assert.equal(s.requests.length, 1);
++  assert.equal(s.store.get(booking.id).status, 'payment_review');
++  assert.equal(s.store.listActive(data.date).length, 1);
++  assert.equal(s.store.pendingRecovery().length, 0);
++});
++
++test('a backward server clock sends unresolved creation to held manual review', async t => {
++  const s = setup(t); const data = input(); s.createFails(true);
++  await assert.rejects(s.service.createCheckout(data, OWNER), { code: 'GATEWAY_PENDING' });
++  const booking = s.store.findByRequest(OWNER, data.requestId);
++  s.clock(NOW - 1000);
++  await assert.rejects(s.service.reconcileBooking(booking.id), { code: 'PENDING_MANUAL_REVIEW' });
++  assert.equal(s.store.get(booking.id).status, 'payment_review');
++  assert.equal(s.store.listActive(data.date).length, 1);
++  assert.equal(s.store.pendingRecovery().length, 0);
++  assert.equal(s.requests.length, 1);
++});
++
++test('only authoritative paid complete Session confirms; duplicate events create one outbox entry', async t => {
++  const s = setup(t); const result = await s.service.createCheckout(input(), OWNER);
++  const booking = s.store.get(result.bookingId);
++  const event = s.event(booking);
++  // The event payload alone is deliberately not trusted as proof of payment.
++  event.data.object.payment_status = 'paid';
++  assert.equal((await s.service.handleWebhook(event)).status, 'pending');
++  assert.equal(s.store.listOutbox().length, 0);
++  const session = s.sessions.get(booking.stripeSessionId); session.status = 'complete'; session.payment_status = 'paid'; session.url = null;
++  const paidEvent = s.event(booking);
++  assert.equal((await s.service.handleWebhook(paidEvent)).status, 'confirmed');
++  await s.service.handleWebhook(paidEvent);
++  await s.service.handleWebhook(s.event(booking));
++  assert.equal(s.store.listOutbox().length, 1);
++  assert.equal(s.store.get(booking.id).status, 'confirmed');
++  assert.equal((await s.service.reconcileBooking(booking.id)).checkoutUrl, null);
++});
++
++test('wrong amount, currency, reference, live mode, Session, and redirect address cannot confirm', async t => {
++  for (const change of [
++    { amount_total: 1 }, { currency: 'eur' }, { client_reference_id: 'another-booking' },
++    { metadata: { booking_id: 'another-booking' } }, { livemode: true },
++    { id: 'cs_wrong_session' },
++  ]) {
++    await t.test(JSON.stringify(change), async t => {
++      const s = setup(t); const data = input();
++      const result = await s.service.createCheckout(data, OWNER);
++      const booking = s.store.get(result.bookingId);
++      Object.assign(s.sessions.get(booking.stripeSessionId), { status: 'complete', payment_status: 'paid', url: null }, change);
++      await assert.rejects(s.service.handleWebhook(s.event(booking)), { code: 'PAYMENT_VERIFICATION_FAILED' });
++      assert.equal(s.store.get(booking.id).status, 'payment_review');
++      assert.equal(s.store.listActive(booking.date).length, 1);
++      assert.equal(s.store.listOutbox().length, 0);
++      const replay = await s.service.createCheckout(data, OWNER);
++      assert.equal(replay.status, 'payment_review');
++      assert.equal(replay.checkoutUrl, null);
++    });
++  }
++  await t.test('untrusted provider URL', async t => {
++    const s = setup(t); const result = await s.service.createCheckout(input(), OWNER);
++    const booking = s.store.get(result.bookingId);
++    s.sessions.get(booking.stripeSessionId).url = 'https://checkout.stripe.com.attacker.example/pay';
++    await assert.rejects(s.service.reconcileBooking(booking.id), { code: 'PAYMENT_VERIFICATION_FAILED' });
++    assert.equal(s.store.get(booking.id).status, 'payment_review');
++    assert.equal((await s.service.reconcileBooking(booking.id)).checkoutUrl, null);
++  });
++});
++
++test('provider-verified unpaid expiry releases inventory; provider outage does not', async t => {
++  const s = setup(t); const result = await s.service.createCheckout(input(), OWNER);
++  const booking = s.store.get(result.bookingId);
++  s.retrieveFails(true);
++  await assert.rejects(s.service.reconcileBooking(booking.id), { code: 'GATEWAY_PENDING' });
++  assert.equal(s.store.listActive(booking.date).length, 1);
++  s.retrieveFails(false);
++  const session = s.sessions.get(booking.stripeSessionId); session.status = 'expired'; session.url = null;
++  assert.equal((await s.service.handleWebhook(s.event(booking, 'checkout.session.expired'))).status, 'expired');
++  assert.equal(s.store.listActive(booking.date).length, 0);
++});
++
++test('forged success return cannot confirm an unpaid Session; unrelated events are ignored', async t => {
++  const s = setup(t); const result = await s.service.createCheckout(input(), OWNER);
++  assert.equal((await s.service.reconcileBooking(result.bookingId)).status, 'pending');
++  assert.deepEqual(await s.service.handleWebhook({ type: 'charge.refunded' }), { received: true, ignored: true });
++  assert.deepEqual(await s.service.handleWebhook({ type: 'checkout.session.completed', data: { object: { metadata: {} } } }), { received: true, ignored: true });
++});
++
++test('invalid minimum, weekday, start and closing time never reserve inventory', async t => {
++  const s = setup(t);
++  for (const change of [{ hours: 1 }, { hours: 9 }, { date: '2026-11-24' }, { date: '2026-11-16' }, { start: 541 }, { start: 1260 }]) {
++    await assert.rejects(s.service.createCheckout(input(change), OWNER), { code: 'INVALID_BOOKING' });
++  }
++  assert.equal(s.store.pendingRecovery().length, 0);
++  assert.equal(s.requests.length, 0);
++});
+diff --git a/test/run.mjs b/test/run.mjs
+new file mode 100644
+index 0000000..366b1a1
+--- /dev/null
++++ b/test/run.mjs
+@@ -0,0 +1,6 @@
++import { readdirSync } from 'node:fs';
++import { spawnSync } from 'node:child_process';
++for(const file of readdirSync(new URL('.',import.meta.url)).filter(x=>x.endsWith('.test.mjs')).sort()){
++ const result=spawnSync(process.execPath,[new URL(file,import.meta.url).pathname],{stdio:'inherit',env:process.env});
++ if(result.status!==0)process.exit(result.status||1);
++}
+diff --git a/test/store.test.mjs b/test/store.test.mjs
+new file mode 100644
+index 0000000..8190994
+--- /dev/null
++++ b/test/store.test.mjs
+@@ -0,0 +1,239 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import { mkdtempSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { spawn } from 'node:child_process';
++import { BookingStore } from '../src/store.mjs';
++
++function input(overrides = {}) {
++  return {
++    id: randomUUID(), ownerHash: 'owner-a', requestId: randomUUID(),
++    payloadHash: 'payload-a', date: '2030-01-07', start: 540, hours: 2,
++    name: 'Test Artist', email: 'artist@example.test', notes: '', amount: 10000,
++    currency: 'usd', createdAt: 1700000000000,
++    checkoutParams: { mode: 'payment', expires_at: 1700001860 }, ...overrides,
++  };
++}
++function storeFor(t) {
++  const store = new BookingStore();
++  t.after(() => store.close());
++  return store;
++}
++function paid(booking, overrides = {}) {
++  return { bookingId: booking.id, sessionId: `cs_test_${booking.id}`,
++    paymentStatus: 'paid', sessionStatus: 'complete', amount: booking.amount,
++    currency: booking.currency, eventId: `evt_${booking.id}`, ...overrides };
++}
++function unpaid(booking, overrides = {}) {
++  return { bookingId: booking.id, sessionId: `cs_test_${booking.id}`,
++    paymentStatus: 'unpaid', sessionStatus: 'open', amount: booking.amount,
++    currency: booking.currency, ...overrides };
++}
++
++test('overlaps fail atomically; adjacent sessions and another date succeed', t => {
++  const store = storeFor(t);
++  const first = input();
++  assert.equal(store.reserve(first).created, true);
++  const overlap = input({ start: 600 });
++  assert.throws(() => store.reserve(overlap), { code: 'SLOT_UNAVAILABLE' });
++  assert.equal(store.get(overlap.id), null);
++  assert.equal(store.reserve(input({ start: 660 })).created, true);
++  assert.equal(store.reserve(input({ date: '2030-01-14' })).created, true);
++  assert.equal(store.listActive(first.date).length, 2);
++});
++
++test('request retries return the original booking and reject changed payload', t => {
++  const store = storeFor(t);
++  const first = input();
++  store.reserve(first);
++  const retry = store.reserve({ ...first, id: randomUUID() });
++  assert.equal(retry.created, false);
++  assert.equal(retry.booking.id, first.id);
++  assert.deepEqual(retry.booking.checkoutParams, first.checkoutParams);
++  assert.throws(() => store.reserve({ ...first, payloadHash: 'different' }), { code: 'REQUEST_CONFLICT' });
++  assert.equal(store.getOwned(first.id, 'another-owner'), null);
++  assert.equal(store.getOwned(first.id, first.ownerHash).id, first.id);
++  assert.equal(store.findByRequest(first.ownerHash, first.requestId).id, first.id);
++});
++
++test('server price/time invariants reject malformed reservations without partial records', t => {
++  const store = storeFor(t);
++  for (const overrides of [{ amount: 1 }, { currency: 'eur' }, { hours: 1 },
++    { hours: 2.5 }, { start: 541 }, { start: 510 }, { start: 1230 }]) {
++    const bad = input(overrides);
++    assert.throws(() => store.reserve(bad), { code: 'INVALID_BOOKING' });
++    assert.equal(store.get(bad.id), null);
++  }
++  assert.equal(store.listActive('2030-01-07').length, 0);
++});
++
++test('only verified expired and unpaid state releases blocks, never a local timer', t => {
++  const store = storeFor(t);
++  const first = store.reserve(input({ createdAt: 1 })).booking;
++  store.attachSession(first.id, { id: `cs_test_${first.id}`, url: 'https://checkout.stripe.com/test' });
++  store.applySession(unpaid(first, { sessionStatus: 'complete', now: Date.now() + 86400000 }));
++  assert.equal(store.get(first.id).status, 'pending');
++  assert.throws(() => store.reserve(input()), { code: 'SLOT_UNAVAILABLE' });
++  store.applySession(unpaid(first, { sessionStatus: 'expired', eventId: 'evt_expired' }));
++  assert.equal(store.get(first.id).status, 'expired');
++  assert.equal(store.listActive(first.date).length, 0);
++  assert.equal(store.reserve(input()).created, true);
++});
++
++test('paid webhook before attach confirms exactly once; late expiry cannot release booking', t => {
++  const store = storeFor(t);
++  const first = store.reserve(input()).booking;
++  assert.equal(store.applySession(paid(first, { now: 1700000001000 })).booking.status, 'confirmed');
++  assert.equal(store.applySession(paid(first)).duplicate, true);
++  assert.equal(store.applySession(paid(first, { eventId: 'evt_other_for_same_session' })).booking.status, 'confirmed');
++  assert.equal(store.attachSession(first.id, { id: `cs_test_${first.id}`, url: 'https://checkout.stripe.com/test' }).status, 'confirmed');
++  store.applySession(unpaid(first, { sessionStatus: 'expired', eventId: 'evt_out_of_order' }));
++  assert.equal(store.get(first.id).status, 'confirmed');
++  assert.equal(store.get(first.id).confirmedAt, 1700000001000);
++  assert.equal(store.listOutbox().length, 1);
++  assert.deepEqual(store.listOutbox()[0].payload, { id: first.id, date: first.date,
++    start: first.start, hours: first.hours, email: first.email });
++  assert.throws(() => store.reserve(input()), { code: 'SLOT_UNAVAILABLE' });
++});
++
++test('wrong amounts and currency enter payment review and retain occupied blocks', t => {
++  for (const overrides of [{ amount: 9999 }, { currency: 'eur' }]) {
++    const store = new BookingStore();
++    t.after(() => store.close());
++    const first = store.reserve(input()).booking;
++    assert.equal(store.applySession(paid(first, overrides)).booking.status, 'payment_review');
++    store.applySession(unpaid(first, { sessionStatus: 'expired', eventId: randomUUID() }));
++    assert.equal(store.get(first.id).status, 'payment_review');
++    assert.equal(store.listOutbox().length, 0);
++    assert.throws(() => store.reserve(input()), { code: 'SLOT_UNAVAILABLE' });
++  }
++});
++
++test('a late payment after released inventory is never silently confirmed', t => {
++  const store = storeFor(t);
++  const first = store.reserve(input()).booking;
++  store.applySession(unpaid(first, { sessionStatus: 'expired', eventId: 'evt_expiry' }));
++  const second = store.reserve(input()).booking;
++  assert.equal(store.applySession(paid(first)).booking.status, 'payment_review');
++  assert.equal(store.get(second.id).status, 'creating');
++  assert.equal(store.listActive(first.date).length, 1);
++  assert.equal(store.listOutbox().length, 0);
++});
++
++test('session and event mismatch fail without mutating bookings or releasing inventory', t => {
++  const store = storeFor(t);
++  const first = store.reserve(input()).booking;
++  const second = store.reserve(input({ start: 660 })).booking;
++  store.attachSession(first.id, { id: 'cs_original', url: null });
++  assert.throws(() => store.attachSession(first.id, { id: 'cs_foreign' }), { code: 'SESSION_CONFLICT' });
++  assert.throws(() => store.applySession(paid(first)), { code: 'SESSION_CONFLICT' });
++  store.applySession(paid(first, { sessionId: 'cs_original', eventId: 'evt_shared' }));
++  assert.throws(() => store.applySession(paid(second, { eventId: 'evt_shared' })), { code: 'EVENT_CONFLICT' });
++  assert.equal(store.get(second.id).stripeSessionId, null);
++  assert.throws(() => store.applySession(paid({ ...first, id: 'missing' })), { code: 'NOT_FOUND' });
++});
++
++test('bookings and occupancy persist after reopening; recovery contains pending work only', t => {
++  const directory = mkdtempSync(join(tmpdir(), 'kyyba-store-'));
++  const file = join(directory, 'bookings.sqlite');
++  let store = new BookingStore(file);
++  const creating = store.reserve(input()).booking;
++  const pending = store.reserve(input({ start: 660, createdAt: 1700000000001 })).booking;
++  store.attachSession(pending.id, { id: `cs_test_${pending.id}` });
++  const confirmed = store.reserve(input({ start: 780 })).booking;
++  store.applySession(paid(confirmed));
++  store.close();
++  store = new BookingStore(file);
++  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
++  assert.equal(store.get(confirmed.id).status, 'confirmed');
++  assert.deepEqual(store.pendingRecovery().map(b => b.id), [creating.id, pending.id]);
++  assert.equal(store.listActive(creating.date).length, 3);
++  assert.throws(() => store.reserve(input({ start: 810 })), { code: 'SLOT_UNAVAILABLE' });
++});
++
++test('unresolved creation moves to manual review without starving recovery or freeing inventory', t => {
++  const store = storeFor(t);
++  const old = store.reserve(input({ createdAt: 1 })).booking;
++  const newer = store.reserve(input({ start: 660, createdAt: 2 })).booking;
++  const confirmed = store.reserve(input({ start: 780, createdAt: 3 })).booking;
++  store.applySession(paid(confirmed));
++  assert.deepEqual(store.pendingRecovery(1).map(b => b.id), [old.id]);
++  assert.equal(store.markForReview(old.id).status, 'payment_review');
++  assert.deepEqual(store.pendingRecovery(1).map(b => b.id), [newer.id]);
++  assert.throws(() => store.reserve(input()), { code: 'SLOT_UNAVAILABLE' });
++  assert.equal(store.listActive(old.date).length, 3);
++  assert.equal(store.markForReview(confirmed.id).status, 'confirmed');
++  assert.equal(store.markForReview(old.id).status, 'payment_review');
++  assert.throws(() => store.attachSession(old.id, { id: 'cs_late_session' }), { code: 'SESSION_CONFLICT' });
++  assert.throws(() => store.markForReview('missing'), { code: 'NOT_FOUND' });
++});
++
++test('pending payment verification failures move to review while terminal bookings are preserved', t => {
++  const store = storeFor(t);
++  const pending = store.reserve(input()).booking;
++  store.attachSession(pending.id, { id: `cs_test_${pending.id}`, url: 'https://checkout.stripe.com/test' });
++  assert.equal(store.markForReview(pending.id).status, 'payment_review');
++  assert.equal(store.pendingRecovery().length, 0);
++  assert.throws(() => store.reserve(input()), { code: 'SLOT_UNAVAILABLE' });
++  assert.equal(store.listActive(pending.date).length, 1);
++  const confirmed = store.reserve(input({ start: 660 })).booking;
++  store.applySession(paid(confirmed));
++  assert.equal(store.markForReview(confirmed.id).status, 'confirmed');
++  const expired = store.reserve(input({ start: 780 })).booking;
++  store.applySession(unpaid(expired, { sessionStatus: 'expired' }));
++  assert.equal(store.markForReview(expired.id).status, 'expired');
++  assert.equal(store.listActive(pending.date).length, 2);
++});
++
++function childReservation(file, booking) {
++  const code = `
++    import { BookingStore } from ${JSON.stringify(new URL('../src/store.mjs', import.meta.url).href)};
++    const store = new BookingStore(process.env.TEST_DATABASE);
++    process.send({ready:true});
++    process.on('message', () => {
++      try { const r = store.reserve(JSON.parse(process.env.TEST_BOOKING)); process.send({ok:true,id:r.booking.id}); }
++      catch(e) { process.send({ok:false,code:e.code}); }
++      finally { store.close(); process.disconnect(); }
++    });
++  `;
++  const child = spawn(process.execPath, ['--input-type=module', '--eval', code], {
++    env: { ...process.env, TEST_DATABASE: file, TEST_BOOKING: JSON.stringify(booking) },
++    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
++  });
++  return child;
++}
++
++test('two independent processes racing for overlapping inventory reserve exactly one session', { timeout: 5000 }, async t => {
++  const directory = mkdtempSync(join(tmpdir(), 'kyyba-race-'));
++  const file = join(directory, 'bookings.sqlite');
++  const setup = new BookingStore(file); setup.close();
++  t.after(() => rmSync(directory, { recursive: true, force: true }));
++  // Use an actual file-backed DB and two Node processes, not a mocked store.
++  const children = [childReservation(file, input()), childReservation(file, input({ start: 570 }))];
++  t.after(() => children.forEach(child => { if (child.connected) child.kill(); }));
++  const results = await new Promise((resolve, reject) => {
++    let ready = 0, finished = 0;
++    const replies = [];
++    children.forEach((child, index) => {
++      child.once('error', reject);
++      child.on('message', message => {
++        if (message.ready) {
++          ready++;
++          // Both databases are open before either transaction starts.
++          if (ready === children.length) children.forEach(worker => worker.send('reserve'));
++        } else {
++          replies[index] = message;
++          if (++finished === children.length) resolve(replies);
++        }
++      });
++      child.once('exit', code => { if (code) reject(new Error(`Child exited ${code}`)); });
++    });
++  });
++  assert.equal(results.filter(r => r.ok).length, 1);
++  assert.equal(results.find(r => !r.ok).code, 'SLOT_UNAVAILABLE');
++  const store = new BookingStore(file);
++  assert.equal(store.listActive('2030-01-07').length, 1);
++  store.close();
++});

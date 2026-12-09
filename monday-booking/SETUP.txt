@@ -1,0 +1,138 @@
+STRIPE SETUP AND DEPLOYMENT
+
+1. LOCAL TEST MODE
+
+Use Node.js 24 and a disposable TEST database.
+
+  npm ci
+  cp .env.example .env
+
+Set these values locally:
+
+  STRIPE_SECRET_KEY=your Stripe TEST secret key
+  STRIPE_WEBHOOK_SECRET=the signing secret for your local webhook listener
+  STRIPE_LIVE_MODE=false
+  APP_ORIGIN=http://localhost:3000
+  PORT=3000
+  DATABASE_PATH=./data/test-bookings.sqlite
+  TRUST_PROXY_HOPS=0
+  NODE_ENV=development
+
+Keep .env outside source control. The example file contains no working keys.
+The server refuses absent, placeholder, mode-mismatched or insecure live config.
+
+Install/use the official Stripe CLI and authenticate your developer account.
+Forward only the two subscribed event types:
+
+  stripe listen --events checkout.session.completed,checkout.session.expired --forward-to localhost:3000/api/stripe/webhook
+
+Copy the listener's whsec_ signing secret into your LOCAL .env and restart the
+Node server. This secret differs from a Dashboard endpoint signing secret.
+
+  npm start
+
+Open http://localhost:3000, choose an available Monday and review the session.
+Continue to Stripe Checkout. Use the test details listed in Stripe's official
+testing documentation (SOURCES.txt); never test with real card data.
+
+Verify a successful payment produces a confirmed booking. Test a declined card,
+3-D Secure, double clicks, a canceled return and repeated webhook delivery.
+Check the CLI listener and Stripe Dashboard to confirm webhook delivery.
+
+2. PRODUCTION
+
+Use the studio's activated merchant account. Deploy this Node application behind
+HTTPS with one canonical domain and one persistent local disk. Run as a
+non-root service account. Set the filesystem permissions to protect the database
+and backups, which contain contact information and Checkout session URLs.
+
+Set a DIFFERENT, empty live database path; do not reuse test-bookings.sqlite:
+
+  STRIPE_SECRET_KEY=the studio's LIVE secret key, injected by the host
+  STRIPE_LIVE_MODE=true
+  APP_ORIGIN=https://the-studio-domain.example
+  DATABASE_PATH=/persistent/private-data/live-bookings.sqlite
+  NODE_ENV=production
+
+Register this exact HTTPS endpoint in the Stripe Dashboard:
+
+  https://the-studio-domain.example/api/stripe/webhook
+
+Subscribe to checkout.session.completed and checkout.session.expired. Use this
+endpoint's signing secret as STRIPE_WEBHOOK_SECRET. Match the endpoint event
+payload API version to the version used by the installed stripe-node SDK.
+Raw request bytes and the Stripe-Signature header must reach Node unchanged;
+no middleware or reverse proxy may parse/re-serialize the webhook body first.
+
+Keep webhook requests accessible to Stripe without website login, browser CSRF
+checks or redirects. Do not put the webhook behind a ChatGPT/private-site gate.
+The signature verifies its authenticity. Keep the booking APIs and website on
+the same origin so the secure owner cookie and exact-origin checks work.
+
+TRUST_PROXY_HOPS defaults to 0. Configure only the actual number of trusted
+reverse-proxy hops. Do not trust arbitrary client X-Forwarded-For headers.
+Restrict direct access around the trusted proxy at the network layer.
+
+Run npm ci and npm test on the deployment target. Use TLS 1.2+ and monitor
+WEBHOOK_RETRY_REQUIRED, RECONCILIATION_PENDING and payment_review states.
+Use the Stripe Dashboard to check delivery failures and retry resolved events.
+
+The optional Dockerfile assumes a persistent volume at /app/data owned by the
+non-root node user (normally UID 1000); inject environment secrets at runtime.
+Do not copy .env into the image. Pin/refresh the base-image digest through your
+normal deployment process. This environment did not build the Docker image.
+
+The previously supplied ChatGPT Site is static. This Node/SQLite server cannot
+run by uploading these files to that static deployment. Use Node hosting with
+a durable disk or adapt the server and database to the chosen platform.
+
+3. RESERVATION RECOVERY AND STAFF OPERATIONS
+
+The server checks pending bookings every minute, 25 at a time. For a manual
+reconciliation pass on the same database/environment:
+
+  npm run reconcile
+
+Creating bookings whose uncertain Stripe request cannot be replayed safely
+within 20 minutes are moved to payment_review with their occupancy retained.
+This prevents unresolved old requests from blocking reconciliation of newer
+payments. It also avoids inventing a new payment after Stripe's idempotency
+window. Staff must check Stripe request logs and the booking UUID in Session
+metadata before resolving these. Do not delete the booking or free the slot
+merely because a request timed out.
+
+A browser cancel return leaves the reservation held. Its normal Checkout Session
+expires after about one hour. Occupancy is released only after an authoritative
+expired AND unpaid Session is verified by webhook/reconciliation.
+
+To expire a KNOWN unpaid open Checkout through authenticated staff access:
+
+  npm run expire -- BOOKING_UUID
+
+This first verifies provider status and refuses confirmed/review bookings.
+It does not refund a payment. Do not expose this staff command as a public API.
+
+For mismatched amount/currency/reference or uncertain payments, inspect the
+booking in private operations and in Stripe. The package fails closed and keeps
+inventory held. Implement a staff-authenticated resolution workflow appropriate
+to the website; none is exposed to anonymous visitors.
+
+The notification_outbox table creates at most one booking_confirmed row per
+booking. Connect an authenticated email worker/provider and record delivery
+idempotently if email confirmation is needed. A row in this table is not proof
+that an email was sent. No sender credentials/provider are included.
+
+Refunds and disputes do not automatically cancel reservations. Adopt the studio's
+cancellation policy, then coordinate payment/refund state with reservation
+changes in authenticated operations. Partial refunds must not free the slot by
+accident. This patch has no customer refund endpoint.
+
+Before launch, reconcile/import all existing studio bookings, set any closures,
+and ensure this database is the authoritative schedule. One studio resource is
+supported. Tax calculation is disabled to preserve the supplied $50/hour total;
+the developer must apply the studio's applicable tax policy on the server and
+update total verification consistently if taxes are required.
+
+Back up SQLite using its online backup facilities or a safe service-stopped
+backup that accounts for WAL files. Test restoration. Encrypt disks/backups as
+appropriate and implement an approved data retention/deletion policy.

@@ -1,0 +1,142 @@
+[
+ {
+  "id": 16,
+  "count": 42,
+  "name": "Artist Development",
+  "slug": "artist-development",
+  "parent": 0
+ },
+ {
+  "id": 19,
+  "count": 6,
+  "name": "Atlanta Music Scene",
+  "slug": "atlanta-music-scene",
+  "parent": 0
+ },
+ {
+  "id": 167,
+  "count": 6,
+  "name": "Content Production",
+  "slug": "content-production",
+  "parent": 0
+ },
+ {
+  "id": 18,
+  "count": 0,
+  "name": "Event Space",
+  "slug": "event-space",
+  "parent": 0
+ },
+ {
+  "id": 36,
+  "count": 12,
+  "name": "Event Space Atlanta",
+  "slug": "event-space-atlanta",
+  "parent": 0
+ },
+ {
+  "id": 617,
+  "count": 2,
+  "name": "Label Services",
+  "slug": "label-services",
+  "parent": 0
+ },
+ {
+  "id": 320,
+  "count": 3,
+  "name": "Mixing &amp; Mastering",
+  "slug": "mixing-mastering",
+  "parent": 0
+ },
+ {
+  "id": 45,
+  "count": 8,
+  "name": "Mixing and Mastering Services",
+  "slug": "mixing-and-mastering-services",
+  "parent": 0
+ },
+ {
+  "id": 17,
+  "count": 43,
+  "name": "Music Business",
+  "slug": "music-business",
+  "parent": 0
+ },
+ {
+  "id": 32,
+  "count": 19,
+  "name": "Music Distribution",
+  "slug": "music-distribution",
+  "parent": 0
+ },
+ {
+  "id": 381,
+  "count": 2,
+  "name": "Music Industry",
+  "slug": "music-industry",
+  "parent": 0
+ },
+ {
+  "id": 337,
+  "count": 4,
+  "name": "Music Marketing",
+  "slug": "music-marketing",
+  "parent": 0
+ },
+ {
+  "id": 15,
+  "count": 14,
+  "name": "Music Production",
+  "slug": "music-production",
+  "parent": 0
+ },
+ {
+  "id": 480,
+  "count": 3,
+  "name": "Music Video Production",
+  "slug": "music-video-production",
+  "parent": 0
+ },
+ {
+  "id": 35,
+  "count": 9,
+  "name": "Podcast Production",
+  "slug": "podcast-production",
+  "parent": 0
+ },
+ {
+  "id": 14,
+  "count": 7,
+  "name": "Podcast Studio",
+  "slug": "podcast-studio",
+  "parent": 0
+ },
+ {
+  "id": 13,
+  "count": 41,
+  "name": "Recording Studio",
+  "slug": "recording-studio",
+  "parent": 0
+ },
+ {
+  "id": 84,
+  "count": 3,
+  "name": "Songwriting",
+  "slug": "songwriting",
+  "parent": 0
+ },
+ {
+  "id": 1,
+  "count": 0,
+  "name": "Uncategorized",
+  "slug": "uncategorized",
+  "parent": 0
+ },
+ {
+  "id": 738,
+  "count": 1,
+  "name": "Video Production",
+  "slug": "video-production",
+  "parent": 0
+ }
+]

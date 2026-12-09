@@ -1,0 +1,46 @@
+KYYBA STRIPE HANDOFF — VERIFICATION SCOPE
+Prepared20 November2026.
+
+AUTOMATED CHECKS
+
+npm test:36 tests/subtests pass:
+  1 configuration test
+  5 real HTTP API integration tests
+  18 payment service tests/subtests
+  12 SQLite store tests
+
+Coverage includes server pricing, origin/CSRF rejection, session ownership,
+UUID request replay and changed-payload conflicts, forged/modified webhook
+signatures, duplicate/out-of-order events, paid confirmation, unpaid expiry,
+timeout recovery after provider acceptance, held manual-review states,
+persistent storage and two independent processes racing for overlapping slots.
+
+HTTP tests use the real Stripe SDK's webhook signature generation/verification,
+real Express routes, and the real SQLite store. Outbound Stripe calls use a
+controlled provider double. No test sends a charge to Stripe.
+
+npm run check: Node syntax checks pass.
+All frontend DOM references and local asset paths checked.
+Original artwork and fonts match the supplied-page source byte for byte.
+CSS adds only native CTA link styling; the original layout is preserved.
+Both call links point to tel:+14046235439. Studio address is included in the
+booking details and calendar location. Link targets were checked without
+placing a telephone call.
+Frontend request-recovery helpers checked for hash-only browser storage and
+stable identities across reloads. Calendar confirmation is server-driven.
+
+npm audit --omit=dev:0 reported vulnerabilities at packaging time.
+The dependency versions and lockfile are pinned. Recheck advisories before live
+release; a clean dependency scan is not a security certification.
+
+NOT VERIFIED HERE
+
+No real Stripe TEST or LIVE Checkout payment, 3-D Secure interaction, live
+webhook endpoint delivery, merchant onboarding, Apple/Google wallet eligibility,
+production HTTPS/reverse proxy, Docker image build, email delivery or external
+studio calendar synchronization was exercised. No merchant credentials were
+provided, and no payment was taken.
+
+Browser visual/end-to-end payment testing was not performed. The developer must
+complete the local Stripe test-mode and production acceptance steps in SETUP.txt.
+The existing hosted landing-page preview has not been converted to live payments.

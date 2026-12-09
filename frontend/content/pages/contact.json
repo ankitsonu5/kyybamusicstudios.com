@@ -1,0 +1,62 @@
+{
+ "url": "/contact/",
+ "route": "contact",
+ "seo": {
+  "title": "Contact Kyyba Music Studios | Recording Studio Downtown Atlanta, GA 30313",
+  "description": "Contact Kyyba Music Studios to book recording sessions, podcast recordings, events or artist consulting services in Atlanta.",
+  "robots": "follow, index, max-snippet:-1, max-video-preview:-1, max-image-preview:large",
+  "canonical": "https://kyybamusicstudios.com/contact/",
+  "og": {
+   "og:locale": "en_US",
+   "og:type": "article",
+   "og:title": "Contact Kyyba Music Studios | Recording Studio Downtown Atlanta, GA 30313",
+   "og:description": "Contact Kyyba Music Studios to book recording sessions, podcast recordings, events or artist consulting services in Atlanta.",
+   "og:url": "https://kyybamusicstudios.com/contact/",
+   "og:site_name": "Kyyba Music Studios",
+   "article:publisher": "https://www.facebook.com/kyybamusicstudios/",
+   "og:updated_time": "2026-07-29T04:53:09+00:00",
+   "og:image": "https://kyybamusicstudios.com/wp-content/uploads/2026/06/cropped-Untitled-design-9.png",
+   "og:image:secure_url": "https://kyybamusicstudios.com/wp-content/uploads/2026/06/cropped-Untitled-design-9.png",
+   "og:image:width": "500",
+   "og:image:height": "500",
+   "og:image:alt": "Contact Kyyba Music Studios",
+   "og:image:type": "image/png"
+  },
+  "twitter": {
+   "twitter:card": "summary_large_image",
+   "twitter:title": "Contact Kyyba Music Studios | Recording Studio Downtown Atlanta, GA 30313",
+   "twitter:description": "Contact Kyyba Music Studios to book recording sessions, podcast recordings, events or artist consulting services in Atlanta.",
+   "twitter:image": "https://kyybamusicstudios.com/wp-content/uploads/2026/06/cropped-Untitled-design-9.png",
+   "twitter:label1": "Time to read",
+   "twitter:data1": "Less than a minute"
+  }
+ },
+ "jsonLd": [
+  "{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"Place\",\"@id\":\"https://kyybamusicstudios.com/#place\",\"geo\":{\"@type\":\"GeoCoordinates\",\"latitude\":\"33.7516957\",\"longitude\":\"-84.401895\"},\"hasMap\":\"https://www.google.com/maps/search/?api=1&amp;query=33.7516957,-84.401895\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"112 Centennial Olympic Park Dr SW\",\"addressLocality\":\"Atlanta\",\"addressRegion\":\"GA\",\"postalCode\":\"30313\",\"addressCountry\":\"US\"}},{\"@type\":\"Organization\",\"@id\":\"https://kyybamusicstudios.com/#organization\",\"name\":\"Kyyba Music Studios\",\"url\":\"https://kyybamusicstudios.com\",\"sameAs\":[\"https://www.facebook.com/kyybamusicstudios/\",\"https://www.instagram.com/kyybamusicstudios/\"],\"email\":\"studio@kyybamusic.com\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"112 Centennial Olympic Park Dr SW\",\"addressLocality\":\"Atlanta\",\"addressRegion\":\"GA\",\"postalCode\":\"30313\",\"addressCountry\":\"US\"},\"logo\":{\"@type\":\"ImageObject\",\"@id\":\"https://kyybamusicstudios.com/#logo\",\"url\":\"https://kyybamusicstudios.com/wp-content/uploads/2026/06/KM-Studios-Log.jpeg\",\"contentUrl\":\"https://kyybamusicstudios.com/wp-content/uploads/2026/06/KM-Studios-Log.jpeg\",\"caption\":\"Kyyba Music Studios\",\"inLanguage\":\"en-US\",\"width\":\"1600\",\"height\":\"1600\"},\"contactPoint\":[{\"@type\":\"ContactPoint\",\"telephone\":\"+1 404-623-5439\",\"contactType\":\"customer support\"}],\"description\":\"Kyyba Music Studios is Atlanta's premier creative studio offering professional recording, podcast production, event space rentals, music production, artist development, music distribution, royalty consulting, and label advisory services near Mercedes-Benz Stadium.\",\"legalName\":\"Kyyba Music Studios\",\"location\":{\"@id\":\"https://kyybamusicstudios.com/#place\"}},{\"@type\":\"WebSite\",\"@id\":\"https://kyybamusicstudios.com/#website\",\"url\":\"https://kyybamusicstudios.com\",\"name\":\"Kyyba Music Studios\",\"alternateName\":\"KM Studios\",\"publisher\":{\"@id\":\"https://kyybamusicstudios.com/#organization\"},\"inLanguage\":\"en-US\"},{\"@type\":\"ImageObject\",\"@id\":\"https://kyybamusicstudios.com/wp-content/uploads/2026/06/cropped-Untitled-design-9.png\",\"url\":\"https://kyybamusicstudios.com/wp-content/uploads/2026/06/cropped-Untitled-design-9.png\",\"width\":\"500\",\"height\":\"500\",\"inLanguage\":\"en-US\"},{\"@type\":\"ContactPage\",\"@id\":\"https://kyybamusicstudios.com/contact/#webpage\",\"url\":\"https://kyybamusicstudios.com/contact/\",\"name\":\"Contact Kyyba Music Studios | Recording Studio Downtown Atlanta, GA 30313\",\"datePublished\":\"2025-12-19T07:46:43+00:00\",\"dateModified\":\"2026-07-29T04:53:09+00:00\",\"isPartOf\":{\"@id\":\"https://kyybamusicstudios.com/#website\"},\"primaryImageOfPage\":{\"@id\":\"https://kyybamusicstudios.com/wp-content/uploads/2026/06/cropped-Untitled-design-9.png\"},\"inLanguage\":\"en-US\"}]}"
+ ],
+ "bodyClass": "wp-singular page-template-default page page-id-36 wp-theme-kyyba-studios elementor-default elementor-kit-206",
+ "styles": [
+  "inline:cc5e0bc61f92",
+  "inline:e30bfec6f6c5",
+  "/wp-content/litespeed/css/28cf0213bb9337d16457db571e1bea5c.css",
+  "inline:32d8f52da5ed",
+  "/wp-content/litespeed/css/a613b31c2ec71214d488acee33ab34b4.css",
+  "inline:23e86280bbac",
+  "/wp-content/litespeed/css/9f533e106d77e202fa5d7ee41648895b.css",
+  "/wp-content/litespeed/css/c81d9fa2057d32137bd1911cc6aee467.css",
+  "/wp-content/litespeed/css/1fb3d2ac4dacd62a9d7b79ceba04e87e.css",
+  "/wp-content/litespeed/css/4d1ce87ff131058bb56df46e8edee464.css",
+  "inline:04aaee610c30",
+  "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Hanken+Grotesk:wght@400;500;600;700&display=swap",
+  "/wp-content/litespeed/css/6b26d1c5cae143a12cb407c74f88228d.css",
+  "/wp-content/litespeed/css/3d5b52340a32e6a75459ac1039d09236.css",
+  "/wp-content/litespeed/css/d44c8c6fcbeec34ac862969535ade973.css",
+  "/wp-content/litespeed/css/c2d0331ed15ed38387786087b7fa98c0.css",
+  "/wp-content/litespeed/css/7b9c3d67dfa30f1cd10951c2ce5cabff.css",
+  "inline:e13b03c58631",
+  "inline:29dbf025b37e",
+  "inline:14306d94e175"
+ ],
+ "html": "\n<!-- ── Hero ─────────────────────────────────────────────────────── -->\n<section style=\"position:relative; background:#050505; color:#fff; text-align:center; overflow:hidden;\">\n\t<div class=\"hero-canvas\" data-studio-canvas=\"\" data-accent=\"#E11A1A\" aria-hidden=\"true\"></div>\n\t<div style=\"position:absolute; inset:0; background:linear-gradient(180deg, rgba(0,0,0,0.2), rgba(0,0,0,0.7));\"></div>\n\t<div class=\"wrap hero-wrap\" style=\"position:relative; padding:120px 40px 88px; max-width:800px; margin-inline:auto;\">\n\t\t<div class=\"reveal\">\n\t\t\t<div class=\"eyebrow\">Get in touch</div>\n\t\t</div>\n\t\t<h1 class=\"display-xl reveal balance\" data-delay=\"1\" style=\"color:#fff; margin-top:20px;\">Let's <span style=\"color:var(--accent);\">Connect</span></h1>\n\t\t<p class=\"reveal pretty\" data-delay=\"2\" style=\"margin-top:20px; font-size:17px; line-height:1.6; color:rgba(255,255,255,0.72);\">\n\t\t\tHave questions? Need help choosing the right service?<br>\n\t\t\tOur team is here to support you.\n\t\t</p>\n\t</div>\n</section>\n\n<!-- ── Contact info + Thryv form ────────────────────────────────── -->\n<section class=\"section\">\n\t<div class=\"wrap rg-split\" style=\"display:grid; grid-template-columns:1fr 1.6fr; gap:64px; align-items:flex-start;\">\n\n\t\t<!-- Info -->\n\t\t<div class=\"reveal\">\n\t\t\t<h2 style=\"font-family:var(--font-display); font-size:40px; margin:0 0 32px;\">Contact Us</h2>\n\n\t\t\t<div style=\"display:flex; flex-direction:column; gap:28px;\">\n\t\t\t\t<!-- Address -->\n\t\t\t\t<div>\n\t\t\t\t\t<div class=\"mono\" style=\"font-size:11px; font-weight:800; letter-spacing:1.8px; color:var(--accent); text-transform:uppercase; margin-bottom:10px;\">Address</div>\n\t\t\t\t\t<div style=\"font-size:15.5px; line-height:1.7; color:var(--ink);\">\n\t\t\t\t\t\t112 Centennial Olympic Park Dr SW,\n\t\t\t\t\t\t\t – Walker Street<br>\n<!-- \t\t\t\t\t\t112 Walker St SW<br> -->\n\t\t\t\t\t\tAtlanta, GA 30313<br>\n\t\t\t\t\t\tUnited States\n\t\t\t\t\t</div>\n\t\t\t\t</div>\n\n\t\t\t\t<!-- Phone -->\n\t\t\t\t<div>\n\t\t\t\t\t<div class=\"mono\" style=\"font-size:11px; font-weight:800; letter-spacing:1.8px; color:var(--accent); text-transform:uppercase; margin-bottom:10px;\">Phone</div>\n\t\t\t\t\t<div style=\"display:flex; flex-direction:column; gap:4px;\">\n\t\t\t\t\t\t<a href=\"tel:+14046235439\" style=\"font-size:15.5px; color:var(--ink); text-decoration:none;\">+1 (404) 623‑5439</a>\n\t\t\t\t\t\t<a href=\"tel:+14047343076\" style=\"font-size:15.5px; color:var(--ink); text-decoration:none;\">+1 (404) 734‑3076</a>\n\t\t\t\t\t</div>\n\t\t\t\t</div>\n\n\t\t\t\t<!-- Email -->\n\t\t\t\t<div>\n\t\t\t\t\t<div class=\"mono\" style=\"font-size:11px; font-weight:800; letter-spacing:1.8px; color:var(--accent); text-transform:uppercase; margin-bottom:10px;\">Email</div>\n\t\t\t\t\t<a href=\"mailto:studio@kyybamusic.com\" style=\"font-size:15.5px; color:var(--accent); text-decoration:underline;\">studio@kyybamusic.com</a>\n\t\t\t\t</div>\n\n\t\t\t\t<!-- Hours -->\n\t\t\t\t<div>\n\t\t\t\t\t<div class=\"mono\" style=\"font-size:11px; font-weight:800; letter-spacing:1.8px; color:var(--accent); text-transform:uppercase; margin-bottom:10px;\">Hours</div>\n\t\t\t\t\t<div style=\"font-size:15.5px; line-height:1.7; color:var(--ink);\">\n\t\t\t\t\t\tMon–Fri · 10 AM – 10 PM<br>\n\t\t\t\t\t\tSat · 12 PM – 12 AM<br>\n\t\t\t\t\t\tSun · By appointment\n\t\t\t\t\t</div>\n\t\t\t\t</div>\n\t\t\t</div>\n\t\t</div>\n\n\t\t<!-- Thryv contact form embed -->\n\t\t<div class=\"reveal\" data-delay=\"1\" style=\"border:1px solid var(--hair); border-radius:10px; overflow:hidden; background:var(--surface);\">\n\t\t\t<iframe width=\"100%\" height=\"600\" frameborder=\"0\" scrolling=\"auto\" title=\"Contact Form\" style=\"display:block; border:none;\" loading=\"lazy\" class=\"\" src=\"https://go.thryv.com/site/LOC493B33DF/contact-us\"></iframe>\n\t\t</div>\n\n\t</div>\n</section>\n\n<!-- ── Google Maps ───────────────────────────────────────────────── -->\n<section style=\"border-top:1px solid var(--hair);\">\n<!-- \t<iframe\n\t\n\t\twidth=\"100%\"\n\t\theight=\"480\"\n\t\tframeborder=\"0\"\n\t\tstyle=\"display:block; border:none;\"\n\t\tallowfullscreen\n\t\tloading=\"lazy\"\n\t\treferrerpolicy=\"no-referrer-when-downgrade\"\n\t\ttitle=\"Kyyba Music Studios location\"\n\t data-src=\"https://maps.app.goo.gl/myF5pyHso5zWdEVv6\" class=\"lazyload\"></iframe> -->\n\t\t<iframe src=\"https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3317.3472585415516!2d-84.3993201!3d33.7516913!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x88f503791bd5c07f%3A0xd4448cd65365153d!2s112%20Centennial%20Olympic%20Park%20Dr%2C%20Atlanta%2C%20GA%2030310%2C%20USA!5e0!3m2!1sen!2sin!4v1785245127214!5m2!1sen!2sin\" width=\"100%\" height=\"480\" style=\"border:0;\" allowfullscreen=\"\" loading=\"lazy\" referrerpolicy=\"strict-origin-when-cross-origin\"></iframe>\n</section>\n\n",
+ "scripts": []
+}

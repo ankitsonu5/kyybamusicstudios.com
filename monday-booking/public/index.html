@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#080808">
+<meta name="description" content="Explore Monday Madness at KYYBA Music Studios, Atlanta. Recording with engineer support, $50 per hour with a two-hour minimum.">
+<title>KYYBA Music Studios — Monday Madness</title>
+<link rel="preload" as="image" href="assets/artwork.webp">
+<link rel="preload" as="font" href="assets/OpenSauceOne-Regular.ttf" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.mjs"></script>
+</head>
+<body>
+<main class="stage-wrap">
+ <div class="stage">
+  <img class="artwork" src="assets/artwork.webp" alt="">
+  <header class="mobile-header" aria-hidden="true"><span>KYYBA MUSIC<br>STUDIOS</span><span>ATLANTA</span><img src="assets/logo.png" alt=""></header>
+  <div class="mobile-offer" aria-hidden="true"></div>
+  <h1 class="sr-only">KYYBA Music Studios — Monday Madness</h1>
+  <p class="sr-only">Recording with engineer support in Atlanta. Mondays only. $50 per hour. Two-hour minimum, $100 minimum booking.</p>
+  <section class="calendar" aria-label="Choose a Monday recording session">
+   <header class="calendar-header">
+    <h2 id="month-heading" aria-live="polite"></h2>
+    <button class="today" id="today">Today</button>
+    <div class="month-navigation"><button class="icon-button" id="previous" aria-label="Previous month"><svg viewBox="0 0 20 20"><path d="m12 4-6 6 6 6"/></svg></button><button class="icon-button" id="next" aria-label="Next month"><svg viewBox="0 0 20 20"><path d="m8 4 6 6-6 6"/></svg></button></div>
+    <button class="add-button" id="add" aria-label="Find the next available Monday"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg></button>
+   </header>
+   <div class="calendar-body">
+    <div class="weekdays" aria-hidden="true"><span>MON</span><span>TUE</span><span>WED</span><span>THU</span><span>FRI</span><span>SAT</span><span>SUN</span></div>
+    <div class="days" id="days" role="group" aria-labelledby="month-heading"></div>
+   </div>
+   <footer class="calendar-footer"><span><i class="dot green"></i>Available</span><span><i class="dot muted"></i>Unavailable</span><span id="selected-date"></span></footer>
+  </section>
+  <section class="time-popover" id="time-popover" aria-labelledby="time-heading">
+   <h2 id="time-heading"></h2>
+   <div class="time-slots" id="time-slots" role="group" aria-label="Session start time, Atlanta time"></div>
+   <button class="custom-time" id="custom-toggle" aria-expanded="false"><span>＋</span>Custom time</button>
+   <div class="custom-fields" id="custom-fields" hidden><label for="custom-start">Start time · Atlanta</label><input id="custom-start" type="time" min="09:00" max="20:00" step="1800" value="15:00"><p id="custom-error" class="field-error" aria-live="polite"></p></div>
+   <p class="sr-only" id="availability-status" role="status" aria-live="polite"></p>
+   <footer class="time-actions"><button class="outline-button" id="cancel-time">Cancel</button><button class="red-button" id="apply">Apply</button></footer>
+  </section>
+  <button class="art-link availability-link" id="check-availability" aria-label="Check Monday session availability"></button>
+  <a class="art-link team-link" id="talk-team" aria-label="Not sure which plan fits? Talk to our team — call KYYBA Music Studios at +1 (404) 623-5439" href="tel:+14046235439"></a>
+  <div class="mobile-footer"><button id="mobile-availability">MONDAYS ONLY <span>CHECK SESSION AVAILABILITY ↗</span></button><a id="mobile-team" href="tel:+14046235439" aria-label="Not sure which plan fits? Talk to our team — call KYYBA Music Studios at +1 (404) 623-5439">NOT SURE WHICH PLAN FITS?<br>TALK TO OUR TEAM. <span>⟶</span></a></div>
+ </div>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<dialog class="booking-dialog" id="booking-dialog" aria-labelledby="dialog-heading">
+ <button class="close-button" id="close-dialog" aria-label="Close booking"><svg viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+ <div class="dialog-brand"><img src="assets/logo.png" alt="KYYBA Music Studios"><span>MONDAY MADNESS</span><span class="preview-badge">SECURE PAYMENT</span></div>
+ <div class="step-track" aria-label="Booking progress"><span id="step-one" class="active">01 YOUR SESSION</span><span id="step-two">02 REVIEW</span><span id="step-three">03 PAYMENT</span></div>
+ <div id="details-step">
+  <p class="eyebrow">MAKE ROOM FOR YOUR SOUND</p><h2 id="dialog-heading">Your next session.</h2>
+  <p class="dialog-intro">Recording with engineer support. 112 Centennial Olympic Park Dr SW, Atlanta, GA 30313.</p>
+  <div class="session-summary"><div><span>MONDAY</span><strong id="summary-date"></strong><small id="summary-time"></small></div><button id="edit-date" class="text-button">Edit ↗</button></div>
+  <form id="booking-form">
+   <div class="duration-row"><div><label>Session duration</label><small>2-hour minimum · $50 / hour</small></div><div class="stepper"><button type="button" id="less" aria-label="Decrease duration">−</button><output id="duration-output">2 hours</output><button type="button" id="more" aria-label="Increase duration">＋</button></div></div>
+   <div class="form-grid"><label>Your name<input name="name" id="guest-name" placeholder="Full name" autocomplete="name" maxlength="100" required></label><label>Email address<input name="email" id="guest-email" placeholder="you@example.com" type="email" autocomplete="email" maxlength="200" required></label></div>
+   <label class="notes-label">Session notes <span>(optional)</span><textarea name="notes" id="guest-notes" placeholder="Tell us what you’re working on…" maxlength="1000" rows="2"></textarea></label>
+   <div class="total-row"><span>SESSION TOTAL<strong id="total">$100<span>USD</span></strong></span><button class="red-button primary-action" type="submit">Review session <span>↗</span></button></div>
+   <p class="preview-note">Your session is reserved during secure Stripe Checkout. The server verifies availability and the final total before payment.</p>
+  </form>
+ </div>
+ <div id="review-step" hidden><p class="eyebrow">ONE LAST LOOK</p><h2>Ready to record?</h2><p class="dialog-intro">Review your session details before secure payment.</p><dl class="review-list" id="review-list"></dl><div class="review-total"><span>Session total</span><strong id="review-total"></strong></div><button class="red-button primary-action full" id="save-booking">Continue to secure payment <span>↗</span></button><button class="text-button back-button" id="back-details">← Back to your details</button><p class="preview-note">Card details are handled by Stripe. A booking is confirmed only after the server verifies successful payment.</p></div>
+ <div id="payment-step" hidden><p class="eyebrow">SECURE PAYMENT</p><h2 id="payment-heading">Checking your payment.</h2><p class="dialog-intro" id="payment-message" role="status" aria-live="polite"></p><div class="session-summary"><div><strong id="payment-session"></strong><small id="payment-reference"></small></div></div><button class="red-button primary-action full" id="resume-checkout" hidden>Continue secure payment <span>↗</span></button><button class="outline-button primary-action full" id="check-payment">Check payment status</button><button class="text-button back-button" id="payment-done">Back to the studio →</button><p class="preview-note">Returning from Checkout does not confirm payment by itself. The booking server verifies the payment with Stripe. Closing Checkout does not issue a refund or immediately release a reserved time.</p></div>
+ <div id="success-step" class="success-step" hidden><div class="success-art"><span></span><span></span><svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="30"/><path d="m25 40 10 10 21-23"/></svg></div><p class="eyebrow">YOUR NEXT TAKE STARTS HERE</p><h2>Session confirmed.</h2><p id="success-summary"></p><p class="save-reference" id="save-reference"></p><button class="red-button primary-action full" id="download-calendar">Add session to calendar <span>↗</span></button><button class="text-button back-button" id="done">Back to the studio →</button><p class="preview-note">Payment verified. Your booking reference and session are stored securely by the studio’s booking server.</p></div>
+</dialog>
+<dialog class="help-dialog" id="help-dialog" aria-labelledby="help-heading"><button class="close-button" id="close-help" aria-label="Close session guide">×</button><p class="eyebrow">LET’S FIND YOUR SESSION</p><h2 id="help-heading">Room for your sound.</h2><p>Monday Madness includes recording with engineer support at $50 per hour.</p><div class="help-rate"><strong>$100</strong><span>2-hour minimum booking</span></div><p>Choose a Monday and a start time, then adjust your session from 2 to 8 hours. Your total updates as you go.</p><button class="red-button primary-action full" id="help-choose">Choose a session <span>↗</span></button><p class="preview-note">Your session is confirmed after secure payment. Times are shown in Atlanta time.</p></dialog>
+<noscript><p class="no-script">Enable JavaScript to use the interactive booking calendar.</p></noscript>
+</body></html>

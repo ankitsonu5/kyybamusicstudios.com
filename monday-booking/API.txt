@@ -1,0 +1,60 @@
+SAME-ORIGIN API CONTRACT
+
+GET /api/bootstrap
+  Sets a random HttpOnly owner cookie when absent.
+  Returns testMode, currency, rate, minHours, maxHours, bookingHorizonDays.
+
+GET /api/availability?date=YYYY-MM-DD&hours=2
+  Returns {date,hours,slots:[{start:540,available:true},...]}
+  Start times are minutes after midnight in America/New_York.
+  Returns no customer data. This is advisory; checkout reserves atomically.
+
+POST /api/checkout
+  Requires the owner cookie, exact APP_ORIGIN Origin header, application/json.
+  Body fields only:
+    date        YYYY-MM-DD, future Atlanta Monday within 365 days
+    start       integer minutes, >=540, multiple of30
+    hours       integer2..8, start+hours*60<=1320
+    name        trimmed1..100 characters
+    email       valid bounded email, <=200 characters
+    notes       optional string<=1000 characters
+    requestId   UUIDv4, reused only for an identical intended request
+  The server calculates price. Browser amount/currency fields are rejected.
+  Response:
+    {bookingId,status,checkoutUrl,total:10000,currency:"usd"}
+  All API totals use integer cents; the example10000 is $100 USD.
+  Redirect to checkoutUrl only after validating its HTTPS Stripe host.
+  Retrying the same requestId and owner returns the original reservation.
+
+GET /api/bookings/:bookingId
+  Requires the same browser owner cookie. Other browsers receive404.
+  Returns {id,date,start,hours,total,currency,status,confirmedAt,checkoutUrl}
+  Status: creating, pending, confirmed, expired, payment_review.
+  The endpoint may reconcile authoritative provider status before returning.
+  Only confirmed means the booking is confirmed. If pending, wait/retry; do not
+  infer success from ?booking= or ?checkout= URL parameters. Browser storage is
+  used only for a booking UUID, never contact information or payment secrets.
+
+POST /api/stripe/webhook
+  For Stripe server-to-server delivery only. Raw JSON body, Stripe-Signature.
+  Handles checkout.session.completed and checkout.session.expired.
+  Event signatures are verified before processing. Event/session duplication is
+  harmless. Cards-only policy excludes delayed methods and async payment flows.
+
+ERRORS
+
+400 invalid input/JSON/signature, 401 owner session absent, 403 wrong origin,
+409 slot/request/verification conflict, 413 oversized request, 415 content type,
+429 rate limited, 503 temporary gateway/service uncertainty.
+
+A gateway error may include bookingId. Check that existing reservation instead
+of generating a new payment request. Its slot remains held until provider state
+is known. payment_review requires staff attention and must not invite repayment.
+
+There are no public booking-list, customer-data, cancellation or refund APIs.
+
+GET /api/requests/:requestId
+  Owner-scoped recovery after a lost checkout response. Returns the same DTO as
+  /api/bookings/:bookingId, or404 when no request belongs to this browser.
+  The browser persists only a request UUID plus SHA-256 payload fingerprint so
+  reloads can recover the same request without storing contact details.

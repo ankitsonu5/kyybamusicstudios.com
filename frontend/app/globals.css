@@ -1,0 +1,13 @@
+/* Site styles come from the migrated WordPress stylesheets (public/wp-content/...).
+   Keep this file for small Next.js-only additions. The `html` prefix wins over
+   theme rules regardless of stylesheet load order. */
+
+/* Theme fixes: in dark mode --ink is white, so selected booking chips need
+   --bg coloured text instead of the hard-coded #fff. */
+html .bk-step.is-current .bk-step-dot,
+html .bk-date.is-selected .bk-date-day {
+  color: var(--bg);
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+}

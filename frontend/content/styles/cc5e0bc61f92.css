@@ -1,0 +1,95 @@
+
+/* Navigation styles.
+   These were previously printed as a <style> block inside <body>, which is
+   invalid HTML and re-sent on every page load. Kept in this file as asked,
+   but moved into <head> where it belongs. If the theme's style.css is ever
+   reorganised, this block can move there wholesale and be deleted here.
+
+   Colour literals: if the theme already defines brand custom properties,
+   point these two at them instead so the nav follows the theme. */
+:root{
+	--kyyba-red:#E11A1A;
+	--kyyba-bone:#F4F1EC;
+}
+
+/* Sitewide header — "Music Distribution" link */
+.nav-right .nav-distro{
+	display:inline-block;
+	font-weight:600;
+	font-size:14px;
+	letter-spacing:.04em;
+	text-decoration:none;
+	color:var(--kyyba-bone);
+	white-space:nowrap;
+	padding:8px 12px;
+	transition:color .2s;
+}
+.nav-right .nav-distro:hover,
+.nav-right .nav-distro:focus-visible{color:var(--kyyba-red)}
+
+/* Hidden on mobile — same destination is offered in the drawer footer. */
+@media(max-width:960px){
+	.nav-right .nav-distro{display:none}
+}
+
+/* Music Distribution landing page — simplified nav.
+   Scoped to .nav-distro-mode so it never touches the sitewide header.
+   Centred in the full header bar (not just beside the logo) via absolute
+   positioning, so it holds regardless of the theme's own flex/grid layout
+   for .nav-inner. */
+.nav-distro-mode .nav-inner{position:relative}
+.nav-distro-mode .nav-center{
+	position:absolute;
+	left:50%;
+	top:50%;
+	transform:translate(-50%,-50%);
+	margin:0;
+}
+.nav-distro-mode .nav-menu-distro{
+	display:flex;
+	align-items:center;
+	gap:28px;
+	list-style:none;
+	margin:0;
+	padding:0;
+}
+.nav-distro-mode .nav-menu-distro a{
+	font-weight:600;
+	font-size:14px;
+	letter-spacing:.04em;
+	text-decoration:none;
+	color:var(--kyyba-bone);
+	white-space:nowrap;
+	transition:color .2s;
+}
+.nav-distro-mode .nav-menu-distro a:hover,
+.nav-distro-mode .nav-menu-distro a:focus-visible{color:var(--kyyba-red)}
+
+.nav-distro-mode .btn-ghost.nav-distro-login{
+	background:none;
+	border:1px solid var(--kyyba-red);
+	color:var(--kyyba-bone);
+}
+.nav-distro-mode .btn-ghost.nav-distro-login:hover,
+.nav-distro-mode .btn-ghost.nav-distro-login:focus-visible{
+	background:var(--kyyba-red);
+	color:#fff;
+}
+@media(max-width:960px){
+	.nav-distro-mode .nav-center{display:none}
+}
+
+/* Mobile drawer — these replace the inline style="" attributes that were
+   previously written onto the drawer links and buttons. */
+.mob-nav-links-distro{list-style:none;margin:0;padding:0}
+.mob-nav-links-distro a{display:block;padding:14px 0;text-decoration:none}
+
+.mob-nav-foot .mob-nav-btn{
+	display:block;
+	width:100%;
+	padding:12px;
+	text-align:center;
+	text-decoration:none;
+}
+.mob-nav-foot .mob-nav-btn + .mob-nav-btn{margin-top:10px}
+.mob-nav-foot .mob-nav-btn:not(.btn-primary){border:1px solid var(--kyyba-red)}
