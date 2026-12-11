@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { config } from "../config.ts";
-import { db, getBooking, listAddons, listRooms, setBookingStatus, toBooking } from "../db.ts";
+import { getBooking, listAddons, listBookings, listFormSubmissions, listRooms, setBookingStatus, updateRoom } from "../db.ts";
 
 export const admin = Router();
 
@@ -17,33 +17,26 @@ function requireAdmin(req: Request, res: Response, next: NextFunction) {
 admin.use(requireAdmin);
 
 // GET /api/admin/bookings?status=confirmed&from=2026-12-01
-admin.get("/bookings", (req, res) => {
+admin.get("/bookings", async (req, res) => {
   const status = typeof req.query.status === "string" ? req.query.status : null;
-  const from = typeof req.query.from === "string" ? req.query.from : "0000-00-00";
-  const rows = db
-    .prepare(`SELECT * FROM bookings WHERE date >= ? AND (? IS NULL OR status = ?) ORDER BY date, start_minute LIMIT 500`)
-    .all(from, status, status);
-  res.json(rows.map(toBooking));
+  const from = typeof req.query.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? req.query.from : "1970-01-01";
+  res.json(await listBookings(from, status));
 });
 
-admin.post("/bookings/:id/cancel", (req, res) => {
-  const b = getBooking(req.params.id);
+admin.post("/bookings/:id/cancel", async (req, res) => {
+  const b = await getBooking(req.params.id);
   if (!b) return res.status(404).json({ error: "Not found" });
-  setBookingStatus(b.id, "cancelled");
+  await setBookingStatus(b.id, "cancelled");
   // Refunds are issued from the Stripe dashboard (keeps money movement manual & auditable).
-  res.json(getBooking(b.id));
+  res.json(await getBooking(b.id));
 });
 
-admin.get("/submissions", (req, res) => {
+admin.get("/submissions", async (req, res) => {
   const form = typeof req.query.form === "string" ? req.query.form : null;
-  const rows = db
-    .prepare(`SELECT * FROM form_submissions WHERE (? IS NULL OR form = ?) ORDER BY id DESC LIMIT 500`)
-    .all(form, form)
-    .map((r) => ({ ...r, data: JSON.parse(r.data as string) }));
-  res.json(rows);
+  res.json(await listFormSubmissions(form));
 });
 
-admin.get("/rooms", (_req, res) => res.json({ rooms: listRooms(true), addons: listAddons(true) }));
+admin.get("/rooms", async (_req, res) => res.json({ rooms: await listRooms(true), addons: await listAddons(true) }));
 
 const roomPatch = z
   .object({
@@ -75,14 +68,12 @@ const COLS: Record<string, string> = {
   active: "active",
 };
 
-admin.patch("/rooms/:id", (req, res) => {
+admin.patch("/rooms/:id", async (req, res) => {
   const parsed = roomPatch.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid body" });
   const entries = Object.entries(parsed.data);
   if (!entries.length) return res.status(400).json({ error: "Nothing to update" });
-  const sets = entries.map(([k]) => `${COLS[k]} = ?`).join(", ");
-  const values = entries.map(([, v]) => (typeof v === "boolean" ? (v ? 1 : 0) : v)) as (string | number)[];
-  const r = db.prepare(`UPDATE rooms SET ${sets} WHERE id = ?`).run(...values, req.params.id);
-  if (r.changes === 0) return res.status(404).json({ error: "Not found" });
-  res.json(listRooms(true).find((x) => x.id === req.params.id));
+  const cols = Object.fromEntries(entries.map(([k, v]) => [COLS[k], v as string | number | boolean]));
+  if (!(await updateRoom(req.params.id, cols))) return res.status(404).json({ error: "Not found" });
+  res.json((await listRooms(true)).find((x) => x.id === req.params.id));
 });

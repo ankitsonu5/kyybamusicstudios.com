@@ -71,13 +71,13 @@ export async function createCheckout(
 }
 
 /** Apply a Checkout Session's state to its booking. Safe to call repeatedly. */
-export function applySession(
+export async function applySession(
   session: Stripe.Checkout.Session,
-): Booking | undefined {
+): Promise<Booking | undefined> {
   const bookingId =
     session.metadata?.booking_id ?? session.client_reference_id ?? undefined;
   const booking =
-    (bookingId && getBooking(bookingId)) || getBookingBySession(session.id);
+    (bookingId && (await getBooking(bookingId))) || (await getBookingBySession(session.id));
   if (!booking) return undefined;
   const pi =
     typeof session.payment_intent === "string"
@@ -89,12 +89,12 @@ export function applySession(
     session.payment_status === "no_payment_required"
   ) {
     if (booking.status !== "confirmed")
-      setBookingStatus(booking.id, "confirmed", { paymentIntentId: pi });
+      await setBookingStatus(booking.id, "confirmed", { paymentIntentId: pi });
   } else if (
     session.status === "expired" &&
     booking.status === "pending_payment"
   ) {
-    setBookingStatus(booking.id, "expired");
+    await setBookingStatus(booking.id, "expired");
   }
   return getBooking(booking.id);
 }
@@ -107,11 +107,11 @@ export async function reconcile(booking: Booking): Promise<Booking> {
   if (booking.status !== "pending_payment" || !booking.paymentSessionId)
     return booking;
   if (booking.paymentProvider === "mock") {
-    setBookingStatus(booking.id, "confirmed", { paymentIntentId: "mock" });
-    return getBooking(booking.id)!;
+    await setBookingStatus(booking.id, "confirmed", { paymentIntentId: "mock" });
+    return (await getBooking(booking.id))!;
   }
   const session = await stripe().checkout.sessions.retrieve(
     booking.paymentSessionId,
   );
-  return applySession(session) ?? booking;
+  return (await applySession(session)) ?? booking;
 }

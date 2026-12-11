@@ -4,12 +4,14 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import {
   blockingBookings,
-  db,
   getBooking,
   getRoom,
+  insertBooking,
   listAddons,
   listRooms,
+  lockRoomDay,
   setBookingStatus,
+  setPaymentSession,
   tx,
   type Booking,
 } from "../db.ts";
@@ -23,15 +25,16 @@ import {
   MAX_DAYS_AHEAD,
 } from "../lib/booking-rules.ts";
 import { createCheckout, reconcile } from "../lib/payments.ts";
+import { kickMailer } from "../lib/mailer.ts";
 
 export const booking = Router();
 
 // GET /api/booking/config — rooms, add-ons and rules for the booking UI
-booking.get("/config", (_req, res) => {
+booking.get("/config", async (_req, res) => {
   const now = studioNow();
   res.json({
-    rooms: listRooms(),
-    addons: listAddons(),
+    rooms: await listRooms(),
+    addons: await listAddons(),
     currency: config.currency,
     depositPercent: config.depositPercent,
     timezone: config.timezone,
@@ -41,8 +44,8 @@ booking.get("/config", (_req, res) => {
 });
 
 // GET /api/booking/availability?room=a-room&date=2026-12-20&hours=4
-booking.get("/availability", (req, res) => {
-  const room = getRoom(String(req.query.room ?? ""));
+booking.get("/availability", async (req, res) => {
+  const room = await getRoom(String(req.query.room ?? ""));
   const date = String(req.query.date ?? "");
   if (!room || !room.active)
     return res.status(404).json({ error: "Unknown room" });
@@ -56,7 +59,7 @@ booking.get("/availability", (req, res) => {
     room: room.id,
     date,
     hours,
-    slots: computeSlots(room, date, hours, blockingBookings(room.id, date)),
+    slots: computeSlots(room, date, hours, await blockingBookings(room.id, date)),
   });
 });
 
@@ -66,20 +69,20 @@ const quoteBody = z.object({
   hours: z.number().int().positive(),
   addons: z.array(z.string()).max(10).default([]),
 });
-booking.post("/quote", (req, res) => {
+booking.post("/quote", async (req, res) => {
   const parsed = quoteBody.safeParse(req.body);
   if (!parsed.success)
     return res.status(400).json({ error: "Invalid request" });
-  const room = getRoom(parsed.data.roomId);
+  const room = await getRoom(parsed.data.roomId);
   if (!room) return res.status(404).json({ error: "Unknown room" });
   res.json(
-    quote(room, parsed.data.hours, resolveAddons(room.id, parsed.data.addons)),
+    quote(room, parsed.data.hours, await resolveAddons(room.id, parsed.data.addons)),
   );
 });
 
-function resolveAddons(roomId: string, ids: string[]) {
+async function resolveAddons(roomId: string, ids: string[]) {
   const wanted = new Set(ids);
-  return listAddons().filter(
+  return (await listAddons()).filter(
     (a) =>
       wanted.has(a.id) && (a.rooms.length === 0 || a.rooms.includes(roomId)),
   );
@@ -115,49 +118,45 @@ booking.post("/", async (req, res, next) => {
         });
     }
     const b = parsed.data;
-    const room = getRoom(b.roomId);
+    const room = await getRoom(b.roomId);
     if (!room) return res.status(404).json({ error: "Unknown room" });
 
     const check = validateRequest(room, b.date, b.startMinute, b.hours);
     if (!check.ok) return res.status(422).json({ error: check.error });
 
-    const addons = resolveAddons(room.id, b.addons);
+    const addons = await resolveAddons(room.id, b.addons);
     const q = quote(room, b.hours, addons);
     const holdExpiresAt = new Date(Date.now() + config.holdMinutes * 60_000);
     const id = randomUUID();
     const endMinute = b.startMinute + b.hours * 60;
 
-    // Atomic: re-check the slot and insert the hold in one write transaction.
-    const created = tx(() => {
-      const clash = blockingBookings(room.id, b.date).some(
+    // Atomic: lock this room+day, re-check the slot and insert the hold in one transaction.
+    const created = await tx(async (c) => {
+      await lockRoomDay(c, room.id, b.date);
+      const clash = (await blockingBookings(room.id, b.date, c)).some(
         (x) => b.startMinute < x.endMinute && x.startMinute < endMinute,
       );
       if (clash) return null;
-      db.prepare(
-        `INSERT INTO bookings (id, reference, room_id, date, start_minute, end_minute, hours, addons,
-           customer_name, customer_email, customer_phone, notes, subtotal_cents, amount_due_cents, currency,
-           status, payment_provider, hold_expires_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending_payment',?,?)`,
-      ).run(
+      await insertBooking(c, {
         id,
-        newReference(),
-        room.id,
-        b.date,
-        b.startMinute,
+        reference: newReference(),
+        roomId: room.id,
+        date: b.date,
+        startMinute: b.startMinute,
         endMinute,
-        b.hours,
-        JSON.stringify(addons.map((a) => a.id)),
-        b.name,
-        b.email.toLowerCase(),
-        b.phone,
-        b.notes,
-        q.subtotalCents,
-        q.amountDueCents,
-        q.currency,
-        config.paymentsMode,
-        holdExpiresAt.toISOString(),
-      );
-      return getBooking(id)!;
+        hours: b.hours,
+        addons: addons.map((a) => a.id),
+        name: b.name,
+        email: b.email.toLowerCase(),
+        phone: b.phone,
+        notes: b.notes,
+        subtotalCents: q.subtotalCents,
+        amountDueCents: q.amountDueCents,
+        currency: q.currency,
+        provider: config.paymentsMode,
+        holdExpiresAt,
+      });
+      return (await getBooking(id, c))!;
     });
     if (!created)
       return res
@@ -168,10 +167,7 @@ booking.post("/", async (req, res, next) => {
 
     try {
       const checkout = await createCheckout(created, room, q, holdExpiresAt);
-      db.prepare("UPDATE bookings SET payment_session_id = ? WHERE id = ?").run(
-        checkout.sessionId,
-        created.id,
-      );
+      await setPaymentSession(created.id, checkout.sessionId);
       res
         .status(201)
         .json({
@@ -180,7 +176,7 @@ booking.post("/", async (req, res, next) => {
           checkoutUrl: checkout.url,
         });
     } catch (err) {
-      setBookingStatus(created.id, "cancelled"); // release the slot
+      await setBookingStatus(created.id, "cancelled"); // release the slot
       throw err;
     }
   } catch (err) {
@@ -191,17 +187,19 @@ booking.post("/", async (req, res, next) => {
 // GET /api/booking/:id — status for the success page (id is an unguessable UUID)
 booking.get("/:id", async (req, res, next) => {
   try {
-    let bk = getBooking(req.params.id);
+    let bk = await getBooking(req.params.id);
     if (!bk) return res.status(404).json({ error: "Booking not found" });
+    const before = bk.status;
     bk = await reconcile(bk);
-    res.json(publicBooking(bk));
+    if (bk.status === "confirmed" && before !== "confirmed") kickMailer();
+    res.json(await publicBooking(bk));
   } catch (err) {
     next(err);
   }
 });
 
-function publicBooking(b: Booking) {
-  const room = getRoom(b.roomId);
+async function publicBooking(b: Booking) {
+  const room = await getRoom(b.roomId);
   return {
     id: b.id,
     reference: b.reference,

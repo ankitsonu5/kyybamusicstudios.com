@@ -1,32 +1,43 @@
 # Kyyba Music Studios — kyybamusicstudios.com
 
-WordPress → **Next.js (frontend)** + **Node.js (backend)** migration, with a new
-online booking page that takes payment through **Stripe**.
+WordPress → **Next.js (frontend)** + **Node.js (backend)** migration, with our own **CMS admin panel at `/admin`**
+(pages, blog posts, SEO, media, bookings, users) and online booking pages that take payment through **Stripe**.
 
 ```
-├── frontend/    Next.js 16 (App Router). Every WordPress URL, same design, same slugs.
-├── backend/     Node.js 24+ / Express 5 API — bookings, Stripe payments, forms, admin.
-├── monday-booking/  Monday Madness booking page + Stripe (designer's handoff package, unmodified).
+├── frontend/       Next.js 16 (App Router) — the website (every WordPress URL, same design, same slugs)
+│                   + the admin panel UI (/admin). No data access of its own.
+├── backend/        Node.js — everything server-side and all data:
+│   ├── src/        Express 5 API (:4000) — CMS content + admin API (src/cms/), bookings, Stripe, forms, media
+│   ├── media/      all images: wp-content/uploads/ (migrated) + uploads/ (uploaded in the admin)
+│   └── seed/       the WordPress crawl (archive)
+├── docs/        ADMIN_API.md (CMS architecture + API), Monday Madness handoff notes.
 └── migration/   Crawler that pulled all content + media off the WordPress site.
 ```
 
 ## Quick start (local)
 
-```bash
-# 1. Backend  (http://localhost:4000)
-cd backend
-cp .env.example .env          # PAYMENTS_MODE=mock works without Stripe keys
-npm install
-npm run dev
+All data is in **one PostgreSQL database** (Postgres 16+), one schema per part:
 
-# 2. Frontend (http://localhost:3000)
-cd ../frontend
-cp .env.example .env.local
-npm install
-npm run dev
+| Schema | Owner | What |
+|---|---|---|
+| `content` | `backend/src/cms` | pages, blog posts, categories, SEO, redirects, media records, settings, admin users + sessions, revisions, activity log |
+| `booking` | `backend/src` | rooms, add-ons, `/booking/` bookings, form submissions, Stripe events |
+| `monday` | `backend/src/monday` | Monday Madness bookings + occupancy |
+
+```bash
+createdb kyyba                                    # local Postgres (brew install postgresql@16)
+pg_restore -d kyyba kyyba-content.dump           # the content: restore a pg_dump of schema "content"
+cp .env.example .env                              # ONE settings file for site + API; set SESSION_SECRET and
+                                                  # REVALIDATE_SECRET (openssl rand -hex 32); PAYMENTS_MODE=mock needs no Stripe keys
+npm run setup                                     # installs backend, frontend
+(cd backend && npm run create-admin -- you@example.com)   # prints a one-time password
+npm run dev                                       # API :4000, site + admin :3000
 ```
 
-Open http://localhost:3000 — the whole site — and http://localhost:3000/booking/ for the new booking flow.
+All tables are created automatically when the API starts. Open http://localhost:3000 (site),
+http://localhost:3000/admin/ (admin — log in with the printed password) and http://localhost:3000/booking/.
+Production: `npm run build && npm start` (the build starts the API first, because the site prerenders its pages
+from the content it serves).
 
 ---
 
@@ -37,8 +48,9 @@ Open http://localhost:3000 — the whole site — and http://localhost:3000/book
 | | |
 |---|---|
 | Pages, posts, category + paginated archives | **324 URLs**, prerendered as static HTML |
-| Blog posts | 225 (index in `frontend/content/posts.json`) |
-| Media library + theme images, CSS, fonts | ~2,700 files in `frontend/public/wp-content/` (same paths as WordPress) |
+| Blog posts | 225 (now in the CMS; crawl archived in `backend/seed/`) |
+| Media library | `backend/media/wp-content/uploads/` (183 MB, same URLs as WordPress, served by the backend) |
+| Theme images, CSS, fonts | `frontend/public/wp-content/themes/` |
 | SEO | titles, meta descriptions, canonical, Open Graph/Twitter, robots, JSON-LD schema per page |
 | Tracking | GTM container + Meta Pixel (production builds only) |
 
@@ -55,21 +67,54 @@ The theme's JavaScript (reveal animations, parallax, nav, FAQ, gallery lightbox,
 
 Re-running the crawler (only while WordPress is still live): `cd migration && npm i && node crawl.mjs`.
 
+## CMS (admin panel at `/admin`)
+
+Our own CMS, built the same way as the Sudha Surgical Hospital site (no third-party CMS, no monthly fee):
+the admin panel UI is part of the Next.js app (`frontend/app/admin/`, Tailwind + Tiptap, `noindex`), and the
+backend API owns all data, login and permissions (`backend/src/cms/`). Content lives in PostgreSQL (schema
+`content`) and uploaded images in `backend/media/uploads/`. **Back up both** (`pg_dump` + the folder).
+Architecture, tables and every endpoint: [`docs/ADMIN_API.md`](docs/ADMIN_API.md).
+
+| In the admin | What it controls |
+|---|---|
+| Content → **Blog posts** | Write/edit posts: Visual editor (Tiptap) or HTML, featured image, categories, tags, FAQ, SEO + Google preview, draft/published, version history with restore. Migrated WordPress posts open in HTML mode when the visual editor would change their markup. A featured image is required to publish. |
+| Content → **Pages** | All other pages: SEO fields, page HTML, JSON-LD schema, duplicate, version history |
+| Content → **Categories**, **Media library**, **Redirects** | Category names/URLs/SEO; image uploads (auto WebP in 3 sizes, alt text required, “used in” check before delete); old URL → new URL (301/302) — changing a published post's URL adds one automatically |
+| Site → **Header & footer**, **Blog page**, **Booking emails** | Menu/footer HTML; `/blog/` title, description, posts per page; confirmation email wording |
+| Bookings → **Bookings**, **Form submissions** | Studio + Monday Madness bookings (details, cancel — refunds are done in Stripe); website form messages |
+| Admin → **Users & roles**, **Activity log** | Accounts (Admin / Editor); who changed what |
+
+Roles: **Editor** = all content; **Admin** = also bookings, booking emails, users and the activity log.
+Security: scrypt passwords, HttpOnly session cookie (12 h, 2 h idle), CSRF token on every change, lockout after
+repeated failed logins, password reset by email. **Admins can only be created with `npm run create-admin`** (in
+`backend/`) or by a logged-in admin — there is no public sign-up screen.
+
+Every **SEO** group has meta title, meta description, social share image and a “Hide from Google” switch.
+Everything else is generated: canonical URL, Open Graph/Twitter tags, `robots`, JSON-LD (BlogPosting + FAQPage from
+the FAQ, CollectionPage for lists), sitemap with last-modified dates, real 404s for unknown URLs.
+
+Saving in the admin updates the live site within seconds: pages are cached under the `cms` tag and after every
+save the API calls the site's `/cms-revalidate/` with `REVALIDATE_SECRET`.
+
+| Command (in `backend/`) | |
+|---|---|
+| `npm run create-admin -- you@example.com [--name "Name"]` | add an admin user; prints a one-time password |
+| `npm run import:payload` | one-time import from the old Payload CMS tables (schema `cms`), if present |
+
 ### How pages render
 
-`frontend/app/[[...slug]]/page.tsx` reads `content/pages/<route>.json` and renders the migrated HTML with that
-page's stylesheets, SEO metadata and inline scripts. Header/footer come from `content/layout/*.html`.
-`proxy.ts` returns a real 404 for any URL that didn't exist on WordPress.
-
-To edit a page today: edit its JSON/HTML in `frontend/content/`. Natural next step: convert the most-edited
-pages (home, about, pricing) to React components, and/or move the blog to a CMS / Markdown.
+`frontend/app/(site)/[[...slug]]/page.tsx` → `lib/routes.ts` picks the source: a CMS page (rendered as its HTML
+with its stylesheets and scripts), a blog post or a blog list (`lib/blog.ts` reproduces the WordPress theme's
+markup, so they look identical). Content comes from the API's public read endpoints (`/api/content/*`, see
+`frontend/lib/cms.ts`). Header/footer come from the CMS too. `proxy.ts` reads `/site-index/` (all CMS
+URLs + redirects, refreshed every 5 s) to answer unknown URLs with a real 404 and to apply redirects.
 
 ---
 
 ## Booking + payments
 
 New page: **`/booking/`** (4 steps: Space → Date & time → Details → Review & pay). The existing `/book/` page
-(Thryv embed) is untouched; point the "Book Now" buttons at `/booking/` in `content/layout/header.html` when ready.
+(Thryv embed) is untouched; point the "Book Now" buttons at `/booking/` in the admin (Site → Header & footer) when ready.
 Old `/book/?room=a|b|event` links map onto `/booking/?room=...`.
 
 Flow:
@@ -113,33 +158,65 @@ Deposit vs. full payment: `DEPOSIT_PERCENT` (100 = pay in full).
 | POST | `/api/admin/bookings/:id/cancel` | cancel (refund from Stripe dashboard) |
 | PATCH | `/api/admin/rooms/:id` | edit room price/hours/etc. |
 
-Database: SQLite (`node:sqlite`, built into Node — no extra service). Fine for one studio; move to Postgres if you
-run multiple backend instances.
+Database: PostgreSQL (`pg`), schema `booking` (`DATABASE_URL`, `DATABASE_SCHEMA`). Tables are created at startup.
+No double booking: each booking is inserted inside a transaction holding a room+day lock (`lockRoomDay` in
+`backend/src/db.ts`), so this is safe with several backend processes. Tests use the `kyyba_test` database
+(`createdb kyyba_test`; `TEST_DATABASE_URL` in `backend/.env.test`) — each test makes and drops its own schema.
 
 ---
 
-## Monday Madness booking (`monday-booking/`)
+## Monday Madness booking (`/monday-madness/`)
 
-Standalone Node app from the design/developer handoff (Nov 2026). Kept **unmodified** so its 36 automated
-tests stay meaningful — read `monday-booking/README.txt`, `SETUP.txt`, `SECURITY-PATCH.txt` first.
-Rules: Mondays only, $50/hr, 2–8 hrs ($100 min), 9 AM–10 PM Atlanta time, one studio resource.
+Part of this project — no separate server. From the design/developer handoff (Nov 2026; notes in
+`docs/monday-madness-handoff/`). Rules: Mondays only, $50/hr, 2–8 hrs ($100 min), 9 AM–10 PM Atlanta time.
 
-```bash
-cd monday-booking && npm ci && npm test          # 36 tests
-cp .env.example .env   # needs a real Stripe TEST key (sk_test_…) + `stripe listen` whsec_
-npm start              # http://localhost:3000 by default (set PORT=3100 to run beside the Next.js site)
-```
+| Piece | Where |
+|---|---|
+| Page (designer's UI: HTML template + CSS/JS/artwork) | `frontend/content/monday-madness.html` served by `frontend/app/monday-madness/route.ts` (adds GTM + Meta Pixel in production); assets in `frontend/public/monday-madness/` |
+| API `/api/monday/{bootstrap,availability,checkout,bookings/:id,requests/:id}` | `backend/src/routes/monday.ts` |
+| Booking ledger, Stripe verification (handoff code, kept as-is) | `backend/src/monday/{store,payments,validation,booking-core}.mjs` |
+| Wiring: shared Stripe key, mock mode, reconciler, room blocking | `backend/src/monday/service.ts` |
+| Tests (handoff tests + end-to-end API tests) | `backend/test/monday/` — run `npm test` in `backend/` |
 
-Deploy it on its own HTTPS subdomain (e.g. `book.kyybamusicstudios.com`) with a persistent disk; Stripe webhook
-→ `https://<that-domain>/api/stripe/webhook` (events `checkout.session.completed`, `checkout.session.expired`).
-It must run as its own origin (owner cookie + exact-origin checks), not behind the Next.js `/api` proxy.
+- **No double booking:** Monday sessions occupy room `MONDAY_ROOM_ID` (default `a-room`). Monday bookings block that
+  room on `/booking/`, and `/booking/` bookings of that room block Monday times.
+- **Payments:** same `STRIPE_SECRET_KEY` and the same webhook endpoint as `/booking` — Monday events are routed by
+  booking id. With `PAYMENTS_MODE=mock` (local only) a Monday booking confirms instantly without Stripe.
+- Its own schema `monday` in the same database (`MONDAY_DATABASE_SCHEMA`). Every booked half-hour is a row with a
+  unique key, so Postgres itself refuses an overlap; the shared-room check takes the same room+day lock as `/booking/`.
+- Staff: Monday bookings are listed in the admin (Bookings → Monday Madness) and can be cancelled there; refunds are
+  made in the Stripe Dashboard.
 
-⚠️ It has its own schedule database. If Monday Madness uses the same room that `/booking/` sells, Mondays must be
-blocked for that room in `backend/` (or both moved to one database) — otherwise the same slot can be sold twice.
+## Booking confirmation emails
+
+When a booking is paid (`/booking/` or Monday Madness) the customer gets a confirmation email with the details,
+an **Add to Google Calendar** button and a `.ics` invite (Apple Calendar/Outlook); `STUDIO_NOTIFY_EMAIL` gets a copy.
+
+- Wording: admin → **Site → Booking emails** (placeholders `{name}`, `{reference}`, `{date}`, `{time}`, `{room}`).
+  Booking details, address and the calendar invite are always added by the API (`backend/src/emails/confirmation.ts`).
+- Sending: `backend/src/lib/mailer.ts` — a queue in PostgreSQL, so an email is never lost or sent twice; failures retry
+  every 10 minutes. Without `SMTP_HOST`, local dev saves each email to `backend/mail-preview/` (open the `.html`).
+- SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`) go in `.env` (also used for admin
+  password-reset emails). Google Workspace/Gmail: `smtp.gmail.com`, port 587, the
+  mailbox address as user and a 16-character **App Password** as password.
+
+## Ads tracking
+
+GTM (`GTM-N384RKMJ`) and Meta Pixel (`4444348665809206`) load on every page in production only
+(`frontend/lib/tracking.ts`; override with `NEXT_PUBLIC_GTM_ID` / `NEXT_PUBLIC_META_PIXEL_ID`).
+Both booking flows send conversions:
+
+| When | dataLayer (GA4 via GTM) | Meta Pixel |
+|---|---|---|
+| Customer is sent to payment | `begin_checkout` | `InitiateCheckout` |
+| Server verified the payment (once per booking) | `purchase` with `transaction_id` = booking id | `Purchase` (eventID `purchase-<id>`) |
+
+Values are in USD with `item_category` `studio` or `monday-madness`. In GTM, add a GA4 Event tag on the
+`purchase` / `begin_checkout` custom events (ecommerce data enabled) and mark `purchase` as a key event/conversion.
 
 ## Going live checklist
 
-1. **Stripe**: create the account (or use the existing one), then in the backend `.env`:
+1. **Stripe**: create the account (or use the existing one), then in `.env`:
    `PAYMENTS_MODE=stripe`, `STRIPE_SECRET_KEY=sk_live_…`, `NODE_ENV=production`.
 2. **Webhook**: Stripe Dashboard → Developers → Webhooks → endpoint
    `https://<backend-host>/api/webhooks/stripe` with events `checkout.session.completed`,
@@ -149,11 +226,19 @@ blocked for that room in `backend/` (or both moved to one database) — otherwis
    Local testing: `stripe listen --forward-to localhost:4000/api/webhooks/stripe`.
 3. Set `ADMIN_TOKEN` (`openssl rand -hex 32`) and `FRONTEND_URL=https://kyybamusicstudios.com`.
 4. Confirm room prices/hours (see above).
-5. Deploy backend (any Node 24+ host with a persistent disk for the SQLite file — Render, Railway, Fly.io, a VPS).
-6. Deploy frontend (Vercel or any Node host) with `BACKEND_URL` pointing at the backend.
-7. Point DNS at the new frontend, then retire WordPress. Keep a WordPress backup.
+5. Database: a PostgreSQL 16+ database (managed — Neon, Supabase, RDS, DigitalOcean — or on the same VPS). Put its
+   `DATABASE_URL` in `.env`. Turn on the provider's daily backups (or run
+   `pg_dump` daily).
+6. Host: one Node 24+ server (VPS, Render, Railway, Fly.io…) with a **persistent disk** for `backend/media/`, running
+   `npm run build` then `npm start` (pm2/systemd) — two Node processes: site + admin :3000 (the only public port,
+   behind HTTPS) and API :4000. No serverless. Back up `backend/media/uploads/` daily.
+7. Settings: copy `.env.example` to `.env` on the server and fill it in (`FRONTEND_URL`, `SESSION_SECRET`,
+   `REVALIDATE_SECRET`, Stripe, SMTP — the only settings file; every app reads it). Content: restore a `pg_dump` of
+   the database from your machine and copy `backend/media/`. Create admins with `npm run create-admin` in `backend/`
+   (the only way besides a logged-in admin — there is no public sign-up screen).
+   Re-crawl/import any posts published on WordPress after the crawl.
+8. Point DNS at the new server, then retire WordPress. Keep a WordPress backup.
 
 ### Not built yet
-- Booking confirmation emails (Stripe can send payment receipts: Dashboard → Settings → Emails).
-- Admin UI (the admin API exists; bookings also show up in the Stripe dashboard).
+- Draft preview: a post can be viewed on the site only once it's published.
 - Contact page still embeds Thryv's contact form, as on WordPress.

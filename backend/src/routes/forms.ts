@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { db } from "../db.ts";
+import { insertFormSubmission } from "../db.ts";
 
 export const forms = Router();
 
@@ -13,12 +13,12 @@ const body = z.object({
   website: z.string().max(0).optional(),
 });
 
-forms.post("/:form", (req, res) => {
+forms.post("/:form", async (req, res) => {
   const form = req.params.form.replace(/[^a-z0-9_-]/gi, "").slice(0, 60);
   const parsed = body.safeParse(req.body);
   if (!form || !parsed.success) return res.status(400).json({ error: "Invalid submission" });
   const { fields, page } = parsed.data;
   if (Object.keys(fields).length === 0 || Object.keys(fields).length > 60) return res.status(400).json({ error: "Invalid submission" });
-  db.prepare("INSERT INTO form_submissions (form, page, data, ip) VALUES (?, ?, ?, ?)").run(form, page, JSON.stringify(fields), req.ip ?? "");
+  await insertFormSubmission(form, page, fields, req.ip ?? "");
   res.status(201).json({ ok: true, message: "Thanks — we'll be in touch shortly." });
 });

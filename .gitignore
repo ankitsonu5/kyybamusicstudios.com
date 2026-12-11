@@ -5,5 +5,10 @@ node_modules/
 # raw WordPress HTML snapshots from the crawler (re-creatable)
 migration/raw/
 migration/crawl.log
-backend/data/*.db*
+backend/data/
 frontend/.next/
+# Images uploaded in the CMS admin. Not code — back up daily (all other data is in PostgreSQL).
+backend/media/uploads/
+backend/cms/.next/
+# Local email previews (dev without SMTP)
+backend/mail-preview/

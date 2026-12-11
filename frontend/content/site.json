@@ -1298,5 +1298,25 @@
    "route": "white-label-distribution",
    "title": "White-Label Distribution - Kyyba Music Studios"
   }
- ]
+ ],
+ "variants": {
+  "book": {
+   "room": [
+    "a",
+    "b",
+    "event"
+   ]
+  },
+  "consulting": {
+   "svc": [
+    "artist-strategy",
+    "royalty-audit",
+    "distribution",
+    "label-advisory",
+    "collect-the-bag",
+    "ai-workshop",
+    "live-performance"
+   ]
+  }
+ }
 }

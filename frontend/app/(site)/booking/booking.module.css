@@ -1,0 +1,79 @@
+/* Layout for the new booking flow. Visual tokens (colors, fonts, .bk-*, .btn,
+   .field) come from the migrated kyyba-studios theme CSS. */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 56px;
+  align-items: start;
+}
+/* Measured heights of the loaded first step (rooms + summary), per layout. */
+.shell { min-height: 600px; }
+@media (max-width: 1080px) { .shell { min-height: 1400px; } }
+@media (max-width: 640px) { .shell { min-height: 1200px; } }
+.panel { margin-top: 36px; }
+.h2 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 32px 0 16px;
+}
+.panel > .h2:first-child { margin-top: 0; }
+.rooms { display: grid; gap: 12px; }
+.roomImg { width: 96px; height: 72px; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
+.roomText { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; font-size: 14px; }
+.roomName { font-weight: 700; font-size: 16px; color: var(--ink); }
+.roomMeta { font-size: 12.5px; color: var(--body); }
+.dates { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+.dateOther { margin-top: 16px; max-width: 260px; }
+.range { width: 100%; accent-color: var(--accent); height: auto !important; padding: 0 !important; border: 0 !important; background: none !important; }
+.times { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.time:disabled { opacity: 0.3; cursor: not-allowed; text-decoration: line-through; }
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.wide { grid-column: 1 / -1; }
+.fieldError { color: var(--accent); font-size: 12.5px; }
+.addon { margin-bottom: 10px; }
+.review { display: grid; grid-template-columns: 120px 1fr; gap: 12px 20px; margin: 0 0 24px; font-size: 15px; }
+.review dt { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding-top: 2px; }
+.review dd { margin: 0; color: var(--ink); }
+.agree { display: flex; gap: 12px; align-items: flex-start; font-size: 14px; color: var(--body); line-height: 1.5; cursor: pointer; }
+.agree input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0; }
+.nav { display: flex; justify-content: space-between; gap: 12px; margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--hair); }
+.error { color: var(--accent); font-weight: 600; margin: 16px 0; }
+.notice { padding: 14px 18px; border: 1px solid var(--hair-strong); border-radius: 8px; color: var(--body); margin: 0 0 8px; }
+.summary {
+  position: sticky;
+  top: calc(var(--nav-h, 72px) + 24px);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius, 10px);
+  background: var(--surface);
+  overflow: hidden;
+}
+.summaryImg { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; }
+.summaryBody { padding: 24px; }
+.summaryTitle { font-family: var(--font-display); font-size: 24px; font-weight: 700; color: var(--ink); margin: 10px 0 18px; }
+.summaryList { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
+.summaryList dt { color: var(--muted); }
+.summaryList dd { margin: 0; text-align: right; color: var(--ink); }
+.totals { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--hair); display: grid; gap: 8px; }
+.line { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--body); }
+.total { font-weight: 700; color: var(--ink); font-size: 16px; padding-top: 8px; border-top: 1px solid var(--hair); }
+.due { color: var(--accent); font-weight: 700; }
+.secure { margin: 18px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+
+/* success page */
+.result { max-width: 720px; }
+.resultCard { margin-top: 32px; border: 1px solid var(--hair); border-radius: var(--radius, 10px); background: var(--surface); padding: 28px; }
+
+@media (max-width: 1080px) {
+  .layout { grid-template-columns: 1fr; }
+  .summary { position: static; order: -1; }
+}
+@media (max-width: 640px) {
+  .dates { grid-template-columns: repeat(4, 1fr); }
+  .times { grid-template-columns: repeat(2, 1fr); }
+  .form { grid-template-columns: 1fr; }
+  .review { grid-template-columns: 1fr; gap: 4px; }
+  .review dd { margin-bottom: 10px; }
+  .roomImg { width: 72px; height: 56px; }
+}

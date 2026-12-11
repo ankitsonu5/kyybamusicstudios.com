@@ -1,0 +1,93 @@
+{
+ "shared": [
+  {
+   "@type": "Place",
+   "@id": "https://kyybamusicstudios.com/#place",
+   "geo": {
+    "@type": "GeoCoordinates",
+    "latitude": "33.7516957",
+    "longitude": "-84.401895"
+   },
+   "hasMap": "https://www.google.com/maps/search/?api=1&amp;query=33.7516957,-84.401895",
+   "address": {
+    "@type": "PostalAddress",
+    "streetAddress": "112 Centennial Olympic Park Dr SW",
+    "addressLocality": "Atlanta",
+    "addressRegion": "GA",
+    "postalCode": "30313",
+    "addressCountry": "US"
+   }
+  },
+  {
+   "@type": "Organization",
+   "@id": "https://kyybamusicstudios.com/#organization",
+   "name": "Kyyba Music Studios",
+   "url": "https://kyybamusicstudios.com",
+   "sameAs": [
+    "https://www.facebook.com/kyybamusicstudios/",
+    "https://www.instagram.com/kyybamusicstudios/"
+   ],
+   "email": "studio@kyybamusic.com",
+   "address": {
+    "@type": "PostalAddress",
+    "streetAddress": "112 Centennial Olympic Park Dr SW",
+    "addressLocality": "Atlanta",
+    "addressRegion": "GA",
+    "postalCode": "30313",
+    "addressCountry": "US"
+   },
+   "logo": {
+    "@type": "ImageObject",
+    "@id": "https://kyybamusicstudios.com/#logo",
+    "url": "https://kyybamusicstudios.com/wp-content/uploads/2026/06/KM-Studios-Log.jpeg",
+    "contentUrl": "https://kyybamusicstudios.com/wp-content/uploads/2026/06/KM-Studios-Log.jpeg",
+    "caption": "Kyyba Music Studios",
+    "inLanguage": "en-US",
+    "width": "1600",
+    "height": "1600"
+   },
+   "contactPoint": [
+    {
+     "@type": "ContactPoint",
+     "telephone": "+1 404-623-5439",
+     "contactType": "customer support"
+    }
+   ],
+   "description": "Kyyba Music Studios is Atlanta's premier creative studio offering professional recording, podcast production, event space rentals, music production, artist development, music distribution, royalty consulting, and label advisory services near Mercedes-Benz Stadium.",
+   "legalName": "Kyyba Music Studios",
+   "location": {
+    "@id": "https://kyybamusicstudios.com/#place"
+   }
+  },
+  {
+   "@type": "WebSite",
+   "@id": "https://kyybamusicstudios.com/#website",
+   "url": "https://kyybamusicstudios.com",
+   "name": "Kyyba Music Studios",
+   "alternateName": "KM Studios",
+   "publisher": {
+    "@id": "https://kyybamusicstudios.com/#organization"
+   },
+   "inLanguage": "en-US"
+  }
+ ],
+ "person": {
+  "@type": "Person",
+  "@id": "https://kyybamusicstudios.com/author/admin/",
+  "name": "admin",
+  "url": "https://kyybamusicstudios.com/author/admin/",
+  "image": {
+   "@type": "ImageObject",
+   "@id": "https://secure.gravatar.com/avatar/c211703247d714c58d03eb95e19eec811e8887894f94d365d0001fd1ead6ea15?s=96&amp;d=mm&amp;r=g",
+   "url": "https://secure.gravatar.com/avatar/c211703247d714c58d03eb95e19eec811e8887894f94d365d0001fd1ead6ea15?s=96&amp;d=mm&amp;r=g",
+   "caption": "admin",
+   "inLanguage": "en-US"
+  },
+  "sameAs": [
+   "https://kyybamusicstudios.com"
+  ],
+  "worksFor": {
+   "@id": "https://kyybamusicstudios.com/#organization"
+  }
+ }
+}

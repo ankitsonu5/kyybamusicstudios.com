@@ -1,0 +1,164 @@
+@import "tailwindcss";
+
+/* Only the admin panel's own source is scanned for classes (not the website). */
+@source not "../(site)";
+@source not "../../content";
+@source not "../../public";
+
+/*
+ * Kyyba CMS design tokens. Brand red is the site's #ff2b20; the 600/700 shades
+ * are darkened so text and buttons on white meet WCAG AA (≥ 4.5:1).
+ */
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  --color-brand-50: #fff1f0;
+  --color-brand-100: #ffdfdc;
+  --color-brand-200: #ffbdb8;
+  --color-brand-500: #ff2b20; /* logo red — decoration only (3.7:1) */
+  --color-brand-600: #c81e15; /* 5.8:1 on white — buttons */
+  --color-brand-700: #9c160f; /* 8.3:1 on white — links, focus */
+  --color-brand-800: #7f120c;
+
+  --color-leaf-50: #ecfdf3;
+  --color-leaf-500: #12b76a;
+  --color-leaf-700: #067647; /* 5.9:1 on white */
+
+  --color-ink: #080808;
+  --color-ink-2: #18181b; /* sidebar */
+  --color-ink-muted: #52525b; /* 7.7:1 on white */
+  --color-line: #e4e4e7;
+  --color-surface: #f6f6f7;
+  --color-surface-2: #ececee;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-surface font-sans text-ink antialiased;
+    font-size: 0.95rem;
+    line-height: 1.55;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply text-ink;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
+  a {
+    @apply text-brand-700 underline-offset-2;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-brand-700);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  .bg-ink-2 :focus-visible {
+    outline-color: #fff;
+  }
+  ::selection {
+    background: var(--color-brand-100);
+  }
+  dialog::backdrop {
+    background: rgb(8 8 8 / 0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@utility btn {
+  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 py-2 text-[0.95rem] font-semibold no-underline transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+}
+
+@layer components {
+  .btn-primary {
+    @apply btn bg-brand-600 text-white hover:bg-brand-700;
+  }
+  .btn-secondary {
+    @apply btn border border-line bg-white text-ink hover:border-ink-muted;
+  }
+  .field-input {
+    @apply block min-h-10 w-full rounded-lg border border-[#a1a1aa] bg-white px-3 py-2 text-[0.95rem] text-ink placeholder:text-[#71717a] focus-visible:border-brand-700;
+  }
+  .field-input[aria-invalid="true"] {
+    @apply border-[#d92d20] bg-[#fffbfa] ring-1 ring-[#d92d20];
+  }
+  .code-area {
+    @apply block w-full rounded-lg border border-[#a1a1aa] bg-[#0f0f10] p-3 font-mono text-[0.8rem] leading-relaxed text-[#f4f4f5] focus-visible:border-brand-500;
+    tab-size: 2;
+  }
+
+  /* Visual (Tiptap) editor content — close to how a post reads on the site. */
+  .prose-admin {
+    @apply max-w-none text-[1rem] leading-[1.7] text-ink;
+  }
+  .prose-admin > * + * {
+    margin-top: 0.9em;
+  }
+  .prose-admin h1 {
+    @apply mt-8 text-3xl font-bold;
+  }
+  .prose-admin h2 {
+    @apply mt-8 text-2xl font-bold;
+  }
+  .prose-admin h3 {
+    @apply mt-6 text-xl font-bold;
+  }
+  .prose-admin h4,
+  .prose-admin h5,
+  .prose-admin h6 {
+    @apply mt-5 text-lg font-semibold;
+  }
+  .prose-admin ul {
+    @apply list-disc space-y-1 pl-6;
+  }
+  .prose-admin ol {
+    @apply list-decimal space-y-1 pl-6;
+  }
+  .prose-admin li > p {
+    margin: 0;
+  }
+  .prose-admin blockquote {
+    @apply rounded-r-lg border-l-4 border-brand-500 bg-brand-50 px-5 py-3;
+  }
+  .prose-admin a {
+    @apply font-medium text-brand-700 underline;
+  }
+  .prose-admin table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+  .prose-admin th {
+    @apply border border-line bg-surface px-3 py-2 font-semibold;
+  }
+  .prose-admin td {
+    @apply border border-line px-3 py-2 align-top;
+  }
+  .prose-admin img {
+    @apply inline-block h-auto max-w-full rounded-lg;
+  }
+  .prose-admin img.ProseMirror-selectednode {
+    @apply outline-3 outline-brand-600;
+  }
+  .prose-admin hr {
+    @apply my-8 border-line;
+  }
+  .prose-admin pre {
+    @apply overflow-x-auto rounded-lg bg-surface-2 p-3 font-mono text-sm;
+  }
+  .prose-admin code {
+    @apply rounded bg-surface-2 px-1 font-mono text-[0.9em];
+  }
+}

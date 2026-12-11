@@ -1,18 +1,15 @@
 import type { MetadataRoute } from "next";
-import { getPage, getPosts, listRoutes } from "@/lib/content";
-
-const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://kyybamusicstudios.com";
+import { SITE } from "@/lib/cms";
+import { listRoutes } from "@/lib/routes";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [routes, posts] = await Promise.all([listRoutes(), getPosts()]);
-  const modified = new Map(posts.map((p) => [p.route, p.modified]));
   const entries: MetadataRoute.Sitemap = [];
-  for (const route of routes) {
-    if (/\/page\/\d+$/.test(route)) continue; // archive pagination
-    const page = await getPage(route);
-    if (page?.seo.robots?.includes("noindex")) continue;
-    entries.push({ url: `${SITE}/${route ? route + "/" : ""}`, lastModified: modified.get(route) ? new Date(modified.get(route) + "Z") : undefined });
+  for (const r of await listRoutes()) {
+    if (r.noindex) continue;
+    if (/\/page\/\d+$/.test(r.route)) continue; // list pagination
+    if (/\/_[a-z]+\//.test(r.route)) continue; // ?svc= / ?room= variants (canonical is the base page)
+    entries.push({ url: `${SITE}/${r.route ? r.route + "/" : ""}`, lastModified: r.kind === "post" && r.lastModified ? new Date(r.lastModified) : undefined });
   }
-  entries.push({ url: `${SITE}/booking/` });
+  entries.push({ url: `${SITE}/booking/` }, { url: `${SITE}/monday-madness/` });
   return entries;
 }

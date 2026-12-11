@@ -6,10 +6,12 @@
 // site URLs to root-relative paths.
 //
 // Output:
-//   ../frontend/content/pages/*.json      one file per URL
-//   ../frontend/content/posts.json        blog index (from WP REST API)
-//   ../frontend/content/layout/*.html     header + footer partials
-//   ../frontend/public/wp-content/...     all downloaded assets (same paths)
+//   ../backend/seed/pages/*.json      one file per URL     } WordPress crawl (archive; the
+//   ../backend/seed/posts.json        blog index           } live content is in PostgreSQL
+//   ../backend/seed/layout/*.html     header + footer      } schema "content")
+//   ../backend/media/wp-content/uploads/  media library (served by the backend API)
+//   ../frontend/public/wp-content/...     theme assets: CSS, fonts, JS (same paths)
+//   ../frontend/content/styles, site.json inline styles + query-string page variants
 //   ./raw/                                untouched HTML snapshots (gitignored)
 //
 // Usage: node crawl.mjs            (full run)
@@ -17,7 +19,7 @@
 
 import * as cheerio from "cheerio";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile, readFile, access } from "node:fs/promises";
+import { mkdir, writeFile, readFile, readdir, access } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +28,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND = path.resolve(HERE, "../frontend");
 const PUBLIC = path.join(FRONTEND, "public");
 const CONTENT = path.join(FRONTEND, "content");
+const SEED = path.resolve(HERE, "../backend/seed");
+const MEDIA = path.resolve(HERE, "../backend/media");
+/** Where a downloaded /wp-content/... file goes: media library → backend, theme files → frontend. */
+const assetFile = (urlPath) => path.join(/^\/wp-content\/uploads\//.test(urlPath) ? MEDIA : PUBLIC, urlPath);
 const RAW = path.join(HERE, "raw");
 const SKIP_MEDIA = process.argv.includes("--no-media");
 const UA =
@@ -280,7 +286,7 @@ async function downloadCss(href) {
     const l = await downloadCss(new URL(imp, key).href);
     out = out.replace(imp, l);
   }
-  const file = path.join(PUBLIC, local);
+  const file = assetFile(local);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, relLinks(out));
   return local;
@@ -289,10 +295,10 @@ async function downloadCss(href) {
 // ------------------------------------------------------------- page parse
 const inlineStyleStore = new Map(); // hash -> css
 
-async function processPage(url) {
+async function processPage(url, routeOverride) {
   const html = await fetchRetry(url);
   if (!html) return null;
-  const route = routeOf(url);
+  const route = routeOverride ?? routeOf(url);
   const rawFile = path.join(RAW, route || "_home", "index.html");
   await mkdir(path.dirname(rawFile), { recursive: true });
   await writeFile(rawFile, html);
@@ -358,7 +364,7 @@ async function processPage(url) {
   });
 
   const page = {
-    url: "/" + (route ? route + "/" : ""),
+    url: routeOverride ? new URL(url).pathname + new URL(url).search : "/" + (route ? route + "/" : ""),
     route,
     seo,
     jsonLd,
@@ -369,6 +375,47 @@ async function processPage(url) {
   };
 
   return { page, $ };
+}
+
+// ------------------------------------------------------- query variants
+/**
+ * Some theme templates render server-side from a query string:
+ * /consulting/?svc=ai-workshop and /book/?room=b switch the heading, active tab
+ * and booking embed. Each variant is stored as its own prerendered page at
+ * "<route>/_<param>/<value>"; frontend/proxy.ts rewrites the query URL onto it.
+ * site.json gets { variants: { "<route>": { "<param>": [values] } } }.
+ */
+const VARIANT_PARAMS = ["svc", "room"];
+async function crawlVariants(pages) {
+  const variants = {};
+  for (const page of pages) {
+    if (/\/_[a-z]+\//.test(page.route)) continue;
+    const self = "/" + (page.route ? page.route + "/" : "");
+    for (const param of VARIANT_PARAMS) {
+      const values = new Set();
+      for (const m of page.html.matchAll(/href="([^"]+)"/g)) {
+        const u = new URL(m[1].replaceAll("&amp;", "&"), ORIGIN);
+        const v = u.searchParams.get(param);
+        if (u.origin === ORIGIN && u.pathname === self && v && /^[a-z0-9-]+$/.test(v)) values.add(v);
+      }
+      if (!values.size) continue;
+      (variants[page.route] ??= {})[param] = [...values];
+      await pool([...values], 4, async (v) => {
+        const route = `${page.route}/_${param}/${v}`;
+        const r = await processPage(`${ORIGIN}${self}?${param}=${v}`, route);
+        if (!r) throw new Error("variant fetch failed: " + route);
+        await writeFile(path.join(SEED, "pages", route.replaceAll("/", "__") + ".json"), JSON.stringify(r.page, null, 1));
+      });
+      console.log(`✓ ${page.route}: ${values.size} ?${param}= variants`);
+    }
+  }
+  return variants;
+}
+
+async function writeInlineStyles() {
+  await mkdir(path.join(CONTENT, "styles"), { recursive: true });
+  for (const [h, css] of inlineStyleStore)
+    await writeFile(path.join(CONTENT, "styles", h + ".css"), css);
 }
 
 // ---------------------------------------------------------------- layout
@@ -385,12 +432,12 @@ async function extractLayout($) {
     out[k] = relLinks($.html($el));
   }
   out.footer = (footerStyle.length ? $.html(footerStyle) : "") + out.footer;
-  await mkdir(path.join(CONTENT, "layout"), { recursive: true });
+  await mkdir(path.join(SEED, "layout"), { recursive: true });
   await writeFile(
-    path.join(CONTENT, "layout", "header.html"),
+    path.join(SEED, "layout", "header.html"),
     out.header + "\n" + out.mobnav,
   );
-  await writeFile(path.join(CONTENT, "layout", "footer.html"), out.footer);
+  await writeFile(path.join(SEED, "layout", "footer.html"), out.footer);
 
   // GTM id, theme bootstrap, body-level inline styles
   const gtm = ($.html().match(/GTM-[A-Z0-9]+/) || [])[0];
@@ -418,7 +465,20 @@ async function restAll(type, fields) {
 
 // ------------------------------------------------------------------ main
 async function main() {
-  await mkdir(path.join(CONTENT, "pages"), { recursive: true });
+  await mkdir(path.join(SEED, "pages"), { recursive: true });
+
+  // `node crawl.mjs --variants-only`: refresh query variants of already-crawled pages.
+  if (process.argv.includes("--variants-only")) {
+    const dir = path.join(SEED, "pages");
+    const pages = [];
+    for (const f of await readdir(dir)) if (f.endsWith(".json")) pages.push(JSON.parse(await readFile(path.join(dir, f), "utf8")));
+    const sitePath = path.join(CONTENT, "site.json");
+    const site = JSON.parse(await readFile(sitePath, "utf8"));
+    site.variants = await crawlVariants(pages);
+    await writeInlineStyles();
+    await writeFile(sitePath, JSON.stringify(site, null, 1));
+    return;
+  }
 
   // 1. URL list
   const index = await fetchRetry(`${ORIGIN}/sitemap_index.xml`);
@@ -451,6 +511,7 @@ async function main() {
   // 2. Pages
   let layoutInfo = null;
   const manifest = [];
+  const pagesWritten = [];
   const seen = new Set();
   let queue = [...urls];
   while (queue.length) {
@@ -462,12 +523,13 @@ async function main() {
       const { page, $ } = r;
       if (page.route === "") layoutInfo = await extractLayout($);
       const file = path.join(
-        CONTENT,
+        SEED,
         "pages",
         (page.route || "index").replaceAll("/", "__") + ".json",
       );
       await writeFile(file, JSON.stringify(page, null, 1));
       manifest.push({ route: page.route, title: page.seo.title });
+      pagesWritten.push(page);
       // Archive pagination (/blog/page/2/, /blog/category/x/page/3/) isn't in the sitemap
       for (const m of page.html.matchAll(/href="(\/[^"]*\/page\/\d+\/)"/g)) {
         const abs = ORIGIN + m[1];
@@ -480,10 +542,11 @@ async function main() {
   }
   console.log(`\n✓ ${manifest.length} pages`);
 
+  // 2b. Query-string variants (e.g. /consulting/?svc=…)
+  const variants = await crawlVariants(pagesWritten);
+
   // 3. Inline styles
-  await mkdir(path.join(CONTENT, "styles"), { recursive: true });
-  for (const [h, css] of inlineStyleStore)
-    await writeFile(path.join(CONTENT, "styles", h + ".css"), css);
+  await writeInlineStyles();
 
   // 4. Blog index from REST
   const [posts, categories, media] = await Promise.all([
@@ -511,11 +574,11 @@ async function main() {
     };
   });
   await writeFile(
-    path.join(CONTENT, "posts.json"),
+    path.join(SEED, "posts.json"),
     JSON.stringify(postIndex, null, 1),
   );
   await writeFile(
-    path.join(CONTENT, "categories.json"),
+    path.join(SEED, "categories.json"),
     JSON.stringify(categories, null, 1),
   );
   await writeFile(
@@ -525,6 +588,7 @@ async function main() {
         origin: ORIGIN,
         gtm: layoutInfo?.gtm || null,
         pages: manifest.sort((a, b) => a.route.localeCompare(b.route)),
+        variants,
       },
       null,
       1,
@@ -549,7 +613,7 @@ async function main() {
   let done = 0,
     failed = 0;
   await pool(list, 10, async (abs) => {
-    const file = path.join(PUBLIC, decodeURIComponent(new URL(abs).pathname));
+    const file = assetFile(decodeURIComponent(new URL(abs).pathname));
     if (await exists(file)) return done++;
     const buf = await fetchRetry(abs, false, 3);
     if (!buf) return failed++;
