@@ -29,7 +29,12 @@ import {
   saveRevision,
 } from "../auth.ts";
 import { revalidateSite } from "../revalidate.ts";
-import { uploadUrl } from "../media.ts";
+import { mediaById, uploadUrl } from "../media.ts";
+import {
+  renderSections,
+  sectionImageIds,
+  sectionSchema,
+} from "../sections/index.ts";
 import {
   adminPage,
   adminPost,
@@ -389,6 +394,7 @@ contentRoutes.post("/pages/:id/duplicate", content, async (req, res) => {
         title: `Copy of ${src.title}`.slice(0, 300),
         route,
         html: src.html,
+        sections: src.sections,
         schema: src.schema,
         seo: {
           title: src.seo_title,
@@ -402,6 +408,7 @@ contentRoutes.post("/pages/:id/duplicate", content, async (req, res) => {
         scripts: src.scripts,
         bodyClass: src.body_class,
         meta: src.meta,
+        shell: src.shell,
       },
     );
     await saveRevision(c, "page", id, input, uid(req));
@@ -416,6 +423,22 @@ contentRoutes.post("/pages/:id/duplicate", content, async (req, res) => {
     return id;
   });
   res.status(201).json(await adminPage(await pageOr404(id)));
+});
+
+// Live preview: the page body as it would be published, nothing saved.
+contentRoutes.post("/pages/:id/render", content, async (req, res) => {
+  const page = await pageOr404(intId(req));
+  // The admin preview sends a marker section before each real one, so allow
+  // twice the per-page limit here.
+  const r = z.array(sectionSchema).max(200).safeParse(body(req).sections);
+  if (!r.success) {
+    const fields: Record<string, string> = {};
+    for (const i of r.error.issues)
+      fields["sections." + i.path.join(".")] ??= i.message;
+    throw new HttpError(400, "Please correct the highlighted fields.", fields);
+  }
+  const media = await mediaById(sectionImageIds(r.data));
+  res.json({ html: renderSections(r.data, page.shell ?? null, media) });
 });
 
 contentRoutes.get("/pages/:id/revisions", content, async (req, res) => {

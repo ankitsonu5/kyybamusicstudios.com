@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ExternalLink, Plus } from "lucide-react";
 import { RequirePermission } from "@/components/admin/AdminShell";
 import { RowActions } from "@/components/admin/RowActions";
-import { Badge, Empty, ErrorNote, PageTitle, Spinner } from "@/components/admin/ui";
-import { qs } from "@/lib/admin/client";
-import { formatDate } from "@/lib/admin/format";
+import { Badge, Button, Empty, ErrorNote, Modal, PageTitle, Spinner, TextInput, useToast } from "@/components/admin/ui";
+import { ApiError, post, qs } from "@/lib/admin/client";
+import { formatDate, slugify } from "@/lib/admin/format";
+import { routeError, starterSections } from "@/lib/admin/sections";
 import { useDebounced, useResource } from "@/lib/admin/hooks";
-import type { PageRow } from "@/lib/admin/types";
+import type { Page, PageRow } from "@/lib/admin/types";
 
 export default function PagesListPage() {
   return (
@@ -24,17 +26,21 @@ function PagesList() {
   const dq = useDebounced(q);
   const { data, error, loading, reload } = useResource<PageRow[] | { items: PageRow[] }>(`/pages${qs({ q: dq })}`);
   const items = data ? (Array.isArray(data) ? data : data.items) : null;
+  const [creating, setCreating] = useState(false);
   return (
     <>
       <PageTitle
         title="Pages"
         description="The website's pages (home, services, studios, contact…). Blog posts, booking and Monday Madness have their own screens."
         actions={
-          <Link href="/admin/pages/new/" className="btn-primary">
+          <Button variant="primary" onClick={() => setCreating(true)}>
             <Plus className="size-4" aria-hidden /> New page
-          </Link>
+          </Button>
         }
       />
+      <Modal title="New page" open={creating} onClose={() => setCreating(false)}>
+        {creating && <NewPageForm onCancel={() => setCreating(false)} />}
+      </Modal>
       <div className="mb-4 rounded-xl border border-line bg-white p-3">
         <label className="block text-sm">
           <span className="mb-1 block font-semibold">Search</span>
@@ -100,5 +106,66 @@ function PagesList() {
         </div>
       )}
     </>
+  );
+}
+
+/** Title + address → creates the page with a hero and a text section, then opens it. */
+function NewPageForm({ onCancel }: { onCancel: () => void }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [title, setTitle] = useState("");
+  const [route, setRoute] = useState("");
+  const [routeTouched, setRouteTouched] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const shownRoute = routeTouched ? route : slugify(title);
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!title.trim()) errs.title = "Enter a title.";
+    const r = routeError(shownRoute);
+    if (r) errs.route = r;
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+    setBusy(true);
+    try {
+      const page = await post<Page>("/pages", { title: title.trim(), route: shownRoute, sections: starterSections(title.trim()) });
+      toast("success", "Page created. Add and edit its sections, then save.");
+      // Close the dialog first: Next keeps this screen mounted (hidden) after navigating, and an open modal would block the editor.
+      onCancel();
+      router.push(`/admin/pages/${page.id}/`);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setErrors(err.fieldMap());
+        if (!Object.keys(err.fieldMap()).length) toast("error", err.message);
+      } else toast("error", "The page could not be created.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={create} className="space-y-4" noValidate>
+      <TextInput label="Page title" value={title} onChange={setTitle} error={errors.title} required placeholder="Podcast studio rental" />
+      <TextInput
+        label="Address"
+        value={shownRoute}
+        onChange={(v) => {
+          setRouteTouched(true);
+          setRoute(v.toLowerCase().replace(/^\/+|\/+$/g, "").replace(/[^a-z0-9_/-]/g, "-"));
+        }}
+        error={errors.route}
+        mono
+        placeholder="podcast-studio-rental"
+        hint={`The page will be at /${shownRoute ? shownRoute + "/" : ""}`}
+      />
+      <p className="text-sm text-ink-muted">The page starts with a hero banner and a text section. It is live on the website as soon as it is created — fill it in right away or hide its sections.</p>
+      <div className="flex justify-end gap-2">
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant="primary" busy={busy}>
+          Create page
+        </Button>
+      </div>
+    </form>
   );
 }

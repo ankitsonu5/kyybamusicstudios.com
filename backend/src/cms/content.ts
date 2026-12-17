@@ -5,6 +5,13 @@ import { pool, type Queryable } from "../db.ts";
 import { C } from "./schema.ts";
 import { HttpError, slugify } from "./http.ts";
 import { adminMedia, mediaById, mediaExists, publicMedia } from "./media.ts";
+import {
+  renderSections,
+  sectionImageIds,
+  sectionsSchema,
+  type Section,
+} from "./sections/index.ts";
+import { splitHtml, type Shell } from "./sections/split.ts";
 
 type Row = Record<string, any>;
 const FIELDS_MSG = "Please correct the highlighted fields.";
@@ -398,6 +405,8 @@ const pageSchema = z.object({
       "This URL is reserved by the website.",
     ),
   html: z.string().max(3_000_000).default(""),
+  /** When given, the page html is rendered from these (docs/PAGE_SECTIONS.md). */
+  sections: sectionsSchema.nullish(),
   schema: z
     .string()
     .max(200_000)
@@ -426,6 +435,7 @@ function pageInputOf(r: Row) {
     title: r.title,
     route: r.route,
     html: r.html,
+    sections: (r.sections ?? null) as Section[] | null,
     schema: r.schema,
     seo: {
       title: r.seo_title,
@@ -442,6 +452,8 @@ export function mergePageInput(
 ): Record<string, unknown> {
   const base = prev ? (pageInputOf(prev) as Record<string, unknown>) : {};
   const out: Record<string, unknown> = { ...base, ...patch };
+  // Raw html without sections (old revisions, API clients): re-split it.
+  if ("html" in patch && !("sections" in patch)) out.sections = null;
   if (prev && patch.seo && typeof patch.seo === "object")
     out.seo = { ...(base.seo as object), ...(patch.seo as object) };
   return out;
@@ -456,6 +468,7 @@ export async function savePage(
     scripts?: unknown;
     bodyClass?: string;
     meta?: unknown;
+    shell?: Shell | null;
   } = {},
 ): Promise<{ id: number; input: ReturnType<typeof pageInputOf> }> {
   const r = pageSchema.safeParse(raw);
@@ -480,11 +493,34 @@ export async function savePage(
     fields.route = "Another page already uses this URL.";
   if (!(await mediaExists(c, d.seo.imageId)))
     fields["seo.imageId"] = "That image no longer exists.";
+  // Sections are the source of truth; html is rendered from them.
+  let sections: Section[];
+  let shell: Shell;
+  if (d.sections) {
+    sections = d.sections;
+    shell = ((prev ? prev.shell : extra.shell) as Shell | null) ?? {
+      before: "",
+      after: "",
+    };
+  } else ({ sections, shell } = splitHtml(d.html));
+  const media = await mediaById(sectionImageIds(sections), c);
+  sections.forEach((s, i) => {
+    const missing = (id: number | null, path: string) => {
+      if (id && !media.has(id))
+        fields[`sections.${i}.${path}`] = "That image no longer exists.";
+    };
+    if ("imageId" in s) missing(s.imageId, "imageId");
+    if (s.type === "cards")
+      s.items.forEach((it, j) => missing(it.imageId, `items.${j}.imageId`));
+    if (s.type === "gallery")
+      s.images.forEach((im, j) => missing(im.imageId, `images.${j}.imageId`));
+  });
   if (Object.keys(fields).length) throw invalid(fields);
+  const html = renderSections(sections, shell, media);
   const values = [
     d.title,
     d.route,
-    d.html,
+    html,
     d.schema,
     d.seo.title,
     d.seo.description,
@@ -496,19 +532,21 @@ export async function savePage(
     id = prev.id;
     await c.query(
       `UPDATE ${C}.pages SET title=$1, route=$2, html=$3, schema=$4, seo_title=$5, seo_description=$6, seo_image_id=$7,
-         seo_noindex=$8, updated_at=now() WHERE id=$9`,
-      [...values, id],
+         seo_noindex=$8, sections=$9, shell=$10, updated_at=now() WHERE id=$11`,
+      [...values, JSON.stringify(sections), JSON.stringify(shell), id],
     );
   } else {
     const ins = await c.query(
-      `INSERT INTO ${C}.pages (title, route, html, schema, seo_title, seo_description, seo_image_id, seo_noindex, styles, scripts, body_class, meta)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+      `INSERT INTO ${C}.pages (title, route, html, schema, seo_title, seo_description, seo_image_id, seo_noindex, styles, scripts, body_class, meta, sections, shell)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
       [
         ...values,
         JSON.stringify(extra.styles ?? []),
         JSON.stringify(extra.scripts ?? []),
         extra.bodyClass ?? "",
         extra.meta == null ? null : JSON.stringify(extra.meta),
+        JSON.stringify(sections),
+        JSON.stringify(shell),
       ],
     );
     id = ins.rows[0].id;
@@ -518,7 +556,8 @@ export async function savePage(
     input: {
       title: d.title,
       route: d.route,
-      html: d.html,
+      html,
+      sections,
       schema: d.schema,
       seo: d.seo,
     },
@@ -528,13 +567,22 @@ export async function savePage(
 export const pageUrl = (route: string) => "/" + (route ? route + "/" : "");
 
 export async function adminPage(r: Row) {
-  const media = await mediaById([r.seo_image_id]);
+  const sections = (r.sections ?? []) as Section[];
+  const media = await mediaById([r.seo_image_id, ...sectionImageIds(sections)]);
   return {
     id: r.id,
     title: r.title,
     route: r.route,
     url: pageUrl(r.route),
     html: r.html,
+    sections,
+    media: Object.fromEntries(
+      sectionImageIds(sections)
+        .filter((id) => media.has(id))
+        .map((id) => [String(id), adminMedia(media.get(id))]),
+    ),
+    styles: r.styles ?? [],
+    bodyClass: r.body_class ?? "",
     schema: r.schema,
     seo: {
       title: r.seo_title,

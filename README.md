@@ -78,7 +78,7 @@ Architecture, tables and every endpoint: [`docs/ADMIN_API.md`](docs/ADMIN_API.md
 | In the admin | What it controls |
 |---|---|
 | Content → **Blog posts** | Write/edit posts: Visual editor (Tiptap) or HTML, featured image, categories, tags, FAQ, SEO + Google preview, draft/published, version history with restore. Migrated WordPress posts open in HTML mode when the visual editor would change their markup. A featured image is required to publish. |
-| Content → **Pages** | All other pages: SEO fields, page HTML, JSON-LD schema, duplicate, version history |
+| Content → **Pages** | Page builder: add, reorder, hide, duplicate and delete sections (hero, text, image + text, cards, stats, steps, gallery, video, FAQ, call to action) with a live preview; original WordPress blocks are edited in place (click text or images). SEO fields, JSON-LD schema, duplicate, version history. See [docs/PAGE_SECTIONS.md](docs/PAGE_SECTIONS.md) |
 | Content → **Categories**, **Media library**, **Redirects** | Category names/URLs/SEO; image uploads (auto WebP in 3 sizes, alt text required, “used in” check before delete); old URL → new URL (301/302) — changing a published post's URL adds one automatically |
 | Site → **Header & footer**, **Blog page**, **Booking emails** | Menu/footer HTML; `/blog/` title, description, posts per page; confirmation email wording |
 | Bookings → **Bookings**, **Form submissions** | Studio + Monday Madness bookings (details, cancel — refunds are done in Stripe); website form messages |

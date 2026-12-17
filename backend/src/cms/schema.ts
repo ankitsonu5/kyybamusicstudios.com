@@ -2,6 +2,7 @@
 // Idempotent; runs at every startup before requests are accepted.
 import { config } from "../config.ts";
 import { tx } from "../db.ts";
+import { splitHtml } from "./sections/split.ts";
 
 export const C = config.contentSchema;
 if (!/^[a-z_][a-z0-9_]*$/.test(C))
@@ -165,6 +166,21 @@ CREATE TABLE IF NOT EXISTS ${C}.audit_log (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS audit_log_created ON ${C}.audit_log(created_at DESC);`);
+    // Page builder (docs/PAGE_SECTIONS.md): pages are lists of sections.
+    await c.query(`ALTER TABLE ${C}.pages ADD COLUMN IF NOT EXISTS sections jsonb;
+      ALTER TABLE ${C}.pages ADD COLUMN IF NOT EXISTS shell jsonb;`);
+    // Pages that have no sections yet (migrated or imported HTML) are split
+    // into "html" sections; the rendered page stays byte-for-byte the same.
+    const { rows } = await c.query(
+      `SELECT id, html FROM ${C}.pages WHERE sections IS NULL`,
+    );
+    for (const r of rows) {
+      const { shell, sections } = splitHtml(r.html);
+      await c.query(
+        `UPDATE ${C}.pages SET sections = $1, shell = $2 WHERE id = $3`,
+        [JSON.stringify(sections), JSON.stringify(shell), r.id],
+      );
+    }
   });
 }
 

@@ -140,6 +140,7 @@ export function Repeater<T extends object>({
   render,
   itemLabel,
   addLabel = "Add",
+  max,
 }: {
   label: string;
   value: T[];
@@ -148,6 +149,8 @@ export function Repeater<T extends object>({
   render: (item: T, set: (patch: Partial<T>) => void, index: number) => ReactNode;
   itemLabel?: (item: T, i: number) => string;
   addLabel?: string;
+  /** Maximum number of items; the Add button disappears when reached. */
+  max?: number;
 }) {
   const items = value ?? [];
   const move = (i: number, d: number) => {
@@ -191,9 +194,13 @@ export function Repeater<T extends object>({
           </li>
         ))}
       </ol>
-      <Button size="sm" className="mt-2" onClick={() => onChange([...items, blank()])}>
-        <Plus className="size-4" aria-hidden /> {addLabel}
-      </Button>
+      {max === undefined || items.length < max ? (
+        <Button size="sm" className="mt-2" onClick={() => onChange([...items, blank()])}>
+          <Plus className="size-4" aria-hidden /> {addLabel}
+        </Button>
+      ) : (
+        <p className="mt-2 text-xs text-ink-muted">Maximum of {max} reached.</p>
+      )}
     </fieldset>
   );
 }

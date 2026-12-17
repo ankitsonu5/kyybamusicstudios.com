@@ -72,7 +72,76 @@ export type Page = {
   schema: string | null;
   seo: { title: string; description: string; image: Media | null; noindex: boolean };
   updatedAt: string;
+  /** Page builder (docs/PAGE_SECTIONS.md). Missing on backends without sections. */
+  sections?: Section[];
+  /** Every image used by `sections`, keyed by media id. */
+  media?: Record<string, Media>;
+  /** Stylesheets of the page (`/x.css`, `https://…`, `inline:<hash>`), read-only. */
+  styles?: string[];
+  bodyClass?: string;
 };
+
+/* ───────────── Page sections (docs/PAGE_SECTIONS.md) ───────────── */
+
+export type SectionBackground = "default" | "surface" | "ink";
+export type SectionButton = { label: string; href: string; style: "primary" | "ghost" };
+export type ImageId = number | null;
+type SectionCommon = { id: string; hidden: boolean; background: SectionBackground; anchor: string };
+
+export type HtmlSection = SectionCommon & { type: "html"; label: string; html: string };
+export type HeroSection = SectionCommon & {
+  type: "hero";
+  eyebrow: string;
+  heading: string;
+  text: string;
+  imageId: ImageId;
+  buttons: SectionButton[];
+  align: "left" | "center";
+};
+export type TextSection = SectionCommon & { type: "text"; eyebrow: string; heading: string; body: string; align: "left" | "center" };
+export type ImageTextSection = SectionCommon & {
+  type: "imageText";
+  eyebrow: string;
+  heading: string;
+  body: string;
+  imageId: ImageId;
+  imageAlt: string;
+  imagePosition: "left" | "right";
+  buttons: SectionButton[];
+};
+export type CardItem = { title: string; text: string; imageId: ImageId; href: string; linkLabel: string };
+export type CardsSection = SectionCommon & {
+  type: "cards";
+  eyebrow: string;
+  heading: string;
+  intro: string;
+  columns: 2 | 3 | 4;
+  items: CardItem[];
+};
+export type StatItem = { value: string; label: string; sub: string };
+export type StatsSection = SectionCommon & { type: "stats"; items: StatItem[] };
+export type StepItem = { title: string; text: string };
+export type StepsSection = SectionCommon & { type: "steps"; eyebrow: string; heading: string; items: StepItem[] };
+export type GalleryImage = { imageId: ImageId; alt: string };
+export type GallerySection = SectionCommon & { type: "gallery"; eyebrow: string; heading: string; columns: 2 | 3 | 4; images: GalleryImage[] };
+export type VideoSection = SectionCommon & { type: "video"; eyebrow: string; heading: string; url: string; caption: string };
+export type FaqItem = { q: string; a: string };
+export type FaqSection = SectionCommon & { type: "faq"; eyebrow: string; heading: string; items: FaqItem[] };
+export type CtaSection = SectionCommon & { type: "cta"; heading: string; text: string; buttons: SectionButton[] };
+
+export type Section =
+  | HtmlSection
+  | HeroSection
+  | TextSection
+  | ImageTextSection
+  | CardsSection
+  | StatsSection
+  | StepsSection
+  | GallerySection
+  | VideoSection
+  | FaqSection
+  | CtaSection;
+export type SectionType = Section["type"];
 
 export type Category = {
   id: number;
