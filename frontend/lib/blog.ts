@@ -193,7 +193,7 @@ ${body}
 				${esc(ctaHeading)}
 			</h2>
 			<div style="display:flex; gap:12px; flex-wrap:wrap;">
-				<a href="/book/" class="btn btn-primary btn-lg">Book a session${ARROW}</a>
+				<a href="/booking/" class="btn btn-primary btn-lg">Book a session${ARROW}</a>
 				<a href="/blog/" class="btn btn-ghost btn-lg">More posts${ARROW}</a>
 			</div>
 		</div>

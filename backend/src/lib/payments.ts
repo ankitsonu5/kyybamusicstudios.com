@@ -3,6 +3,7 @@ import { config } from "../config.ts";
 import {
   getBooking,
   getBookingBySession,
+  recordLatePayment,
   setBookingStatus,
   type Booking,
   type Room,
@@ -88,7 +89,14 @@ export async function applySession(
     session.payment_status === "paid" ||
     session.payment_status === "no_payment_required"
   ) {
-    if (booking.status !== "confirmed")
+    if (booking.status === "cancelled") {
+      // Staff cancelled it while the customer was paying: keep the slot free,
+      // record the payment so it shows up for a refund.
+      if (!booking.paidAt) {
+        await recordLatePayment(booking.id, pi);
+        console.warn(`[stripe] payment for cancelled booking ${booking.reference} — refund it in the admin`);
+      }
+    } else if (booking.status !== "confirmed")
       await setBookingStatus(booking.id, "confirmed", { paymentIntentId: pi });
   } else if (
     session.status === "expired" &&
@@ -114,4 +122,40 @@ export async function reconcile(booking: Booking): Promise<Booking> {
     booking.paymentSessionId,
   );
   return (await applySession(session)) ?? booking;
+}
+
+/**
+ * Refund (part of) a Stripe payment. `mock` = local development / tests: nothing
+ * is sent anywhere. The idempotency key makes a retried request refund once.
+ */
+export async function refundPayment(opts: {
+  mock: boolean;
+  paymentIntentId?: string | null;
+  sessionId?: string | null;
+  amountCents: number;
+  idempotencyKey: string;
+  metadata?: Record<string, string>;
+}): Promise<{ id: string }> {
+  if (opts.mock || config.paymentsMode === "mock") return { id: `re_mock_${opts.idempotencyKey.slice(0, 18)}` };
+  let pi = opts.paymentIntentId && opts.paymentIntentId !== "mock" ? opts.paymentIntentId : null;
+  if (!pi && opts.sessionId) {
+    const session = await stripe().checkout.sessions.retrieve(opts.sessionId);
+    pi = typeof session.payment_intent === "string" ? session.payment_intent : (session.payment_intent?.id ?? null);
+  }
+  if (!pi) throw new Error("No Stripe payment found for this booking.");
+  const refund = await stripe().refunds.create(
+    { payment_intent: pi, amount: opts.amountCents, metadata: opts.metadata },
+    { idempotencyKey: `refund-${opts.idempotencyKey}` },
+  );
+  return { id: refund.id };
+}
+
+/** Close an unpaid Checkout Session so it can no longer be paid (best effort). */
+export async function expireCheckout(sessionId: string | null): Promise<void> {
+  if (!sessionId || config.paymentsMode === "mock" || sessionId.startsWith("mock_")) return;
+  try {
+    await stripe().checkout.sessions.expire(sessionId);
+  } catch (e) {
+    console.warn(`[stripe] could not expire session ${sessionId}:`, (e as Error).message);
+  }
 }

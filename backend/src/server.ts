@@ -11,7 +11,7 @@ import { admin } from "./routes/admin.ts";
 import { monday } from "./routes/monday.ts";
 import { mondayStore, startMondayReconciler } from "./monday/service.ts";
 import { migrateMailer, startMailer } from "./lib/mailer.ts";
-import { allowMondayCancel, migrateContent } from "./cms/schema.ts";
+import { allowBookingSettings, allowMondayCancel, migrateContent } from "./cms/schema.ts";
 import { cmsAdmin } from "./cms/admin/index.ts";
 import { publicContent } from "./cms/public.ts";
 import { UPLOAD_DIR } from "./cms/media.ts";
@@ -54,7 +54,8 @@ app.use("/api/admin", (req, res, next) =>
 
 app.use(express.json({ limit: "100kb" }));
 
-const writeLimiter = rateLimit({ windowMs: 10 * 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+// Public booking/form writes per IP per 10 minutes (WRITE_RATE_LIMIT, default 30).
+const writeLimiter = rateLimit({ windowMs: 10 * 60_000, limit: Math.max(1, Number(process.env.WRITE_RATE_LIMIT) || 30), standardHeaders: "draft-8", legacyHeaders: false });
 
 app.get("/api/health", async (_req, res) => {
   try {
@@ -83,6 +84,7 @@ await mondayStore.migrate();
 await migrateMailer();
 await migrateContent();
 await allowMondayCancel();
+await allowBookingSettings();
 // Fresh checkout: copy the old Payload CMS content once (schema "cms" is left as is).
 if (await shouldAutoImport()) {
   const r = await importPayload();

@@ -30,6 +30,7 @@ test("login returns user, csrf token and permissions; sets an HttpOnly cookie; /
   assert.deepEqual(r.json.permissions, [
     "content",
     "bookings",
+    "payments",
     "settings",
     "users",
     "audit",
@@ -131,10 +132,10 @@ test("writes need the CSRF token and an allowed Origin", async () => {
   );
 });
 
-test("roles: editors manage content only; admins everything", async () => {
+test("roles: editors manage content + the front desk (bookings); admins everything", async () => {
   const ed = new Client(h);
   const r = await ed.login("editor@example.test", PW);
-  assert.deepEqual(r.json.permissions, ["content"]);
+  assert.deepEqual(r.json.permissions, ["content", "bookings"]);
   for (const p of [
     "/posts",
     "/pages",
@@ -144,13 +145,17 @@ test("roles: editors manage content only; admins everything", async () => {
     "/settings/site-layout",
     "/settings/blog-settings",
     "/dashboard",
+    "/bookings",
+    "/form-submissions",
+    "/calendar",
+    "/customers",
+    "/leads",
   ])
     assert.equal((await ed.get(p)).status, 200, p);
   for (const p of [
     "/users",
-    "/bookings",
-    "/form-submissions",
     "/audit",
+    "/settings/booking-reminders",
     "/settings/booking-emails",
   ])
     assert.equal((await ed.get(p)).status, 403, p);

@@ -87,7 +87,9 @@ contentRoutes.get("/dashboard", async (req, res) => {
     status: r.status,
     updatedAt: r.updated_at,
   }));
-  const isAdmin = permissionsFor(req.adminUser!.role).includes("bookings");
+  const perms = permissionsFor(req.adminUser!.role);
+  const isAdmin = perms.includes("bookings");
+  const seesAllActivity = perms.includes("audit");
   const today = new Date().toLocaleDateString("en-CA", {
     timeZone: process.env.TIMEZONE ?? "America/New_York",
   });
@@ -102,7 +104,7 @@ contentRoutes.get("/dashboard", async (req, res) => {
         })
       ).items
     : [];
-  const recentActivity = isAdmin
+  const recentActivity = seesAllActivity
     ? (await auditRows(10, 0)).items
     : (await auditRows(10, 0, req.adminUser!.id)).items;
   res.json({

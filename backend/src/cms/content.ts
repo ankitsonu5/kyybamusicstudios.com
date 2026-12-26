@@ -168,7 +168,7 @@ export async function loadPost(
 }
 
 /** The editable fields of a post (what a revision stores). */
-function postInputOf(r: Row): PostInput {
+export function postInputOf(r: Row): PostInput {
   return {
     title: r.title,
     slug: r.slug,
@@ -430,7 +430,7 @@ const pageSchema = z.object({
     .default({ title: null, description: null, imageId: null, noindex: false }),
 });
 
-function pageInputOf(r: Row) {
+export function pageInputOf(r: Row) {
   return {
     title: r.title,
     route: r.route,

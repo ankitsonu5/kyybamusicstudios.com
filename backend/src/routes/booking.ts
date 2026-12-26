@@ -3,13 +3,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { config } from "../config.ts";
 import {
-  blockingBookings,
   getBooking,
   getRoom,
   insertBooking,
   listAddons,
   listRooms,
-  lockRoomDay,
   setBookingStatus,
   setPaymentSession,
   tx,
@@ -17,23 +15,72 @@ import {
 } from "../db.ts";
 import {
   computeSlots,
+  durationFor,
   formatMinute,
+  isFree,
   isValidDate,
   quote,
+  seatsFree,
   studioNow,
   validateRequest,
   MAX_DAYS_AHEAD,
 } from "../lib/booking-rules.ts";
+import { busyFor, lockBooking } from "../lib/schedule.ts";
 import { createCheckout, reconcile } from "../lib/payments.ts";
 import { kickMailer } from "../lib/mailer.ts";
 
 export const booking = Router();
 
-// GET /api/booking/config — rooms, add-ons and rules for the booking UI
+/**
+ * Old links and short names → resource id: /booking/?room=a, ?room=podcast,
+ * ?room=consultation, ?service=<slug>…
+ */
+export const RESOURCE_ALIASES: Record<string, string> = {
+  a: "a-room",
+  "studio-a": "a-room",
+  b: "b-room",
+  podcast: "b-room",
+  event: "event-space",
+  "event-loft": "event-space",
+  consultation: "artist-strategy",
+};
+export const resolveResource = (id: string) => {
+  const k = id.trim().toLowerCase();
+  return RESOURCE_ALIASES[k] ?? k;
+};
+async function findResource(id: unknown) {
+  return getRoom(resolveResource(String(id ?? "")));
+}
+
+/** Public shape of a room/service (no internal fields). */
+const publicResource = (r: Awaited<ReturnType<typeof listRooms>>[number]) => ({
+  id: r.id,
+  kind: r.kind,
+  name: r.name,
+  subtitle: r.subtitle,
+  description: r.description,
+  image: r.image,
+  hourlyRateCents: r.hourlyRateCents,
+  minHours: r.minHours,
+  maxHours: r.maxHours,
+  openMinute: r.openMinute,
+  closeMinute: r.closeMinute,
+  openDays: r.openDays,
+  capacity: r.capacity,
+  durationMinutes: r.durationMinutes,
+  priceCents: r.priceCents,
+  seats: r.seats,
+  free: isFree(r),
+});
+
+// GET /api/booking/config — rooms, services, add-ons and rules for the booking UI
 booking.get("/config", async (_req, res) => {
   const now = studioNow();
+  const all = await listRooms();
   res.json({
-    rooms: await listRooms(),
+    rooms: all.filter((r) => r.kind === "room").map(publicResource),
+    services: all.filter((r) => r.kind === "service").map(publicResource),
+    aliases: RESOURCE_ALIASES,
     addons: await listAddons(),
     currency: config.currency,
     depositPercent: config.depositPercent,
@@ -44,8 +91,9 @@ booking.get("/config", async (_req, res) => {
 });
 
 // GET /api/booking/availability?room=a-room&date=2026-12-20&hours=4
+//     (services: ?room=ai-workshop&date=…&attendees=2 — length is fixed)
 booking.get("/availability", async (req, res) => {
-  const room = await getRoom(String(req.query.room ?? ""));
+  const room = await findResource(req.query.room ?? req.query.service);
   const date = String(req.query.date ?? "");
   if (!room || !room.active)
     return res.status(404).json({ error: "Unknown room" });
@@ -55,28 +103,38 @@ booking.get("/availability", async (req, res) => {
     room.minHours,
     Math.min(room.maxHours, Number(req.query.hours) || room.minHours),
   );
+  const attendees = Math.max(1, Math.min(room.seats, Number(req.query.attendees) || 1));
+  const duration = durationFor(room, hours);
   res.json({
     room: room.id,
     date,
-    hours,
-    slots: computeSlots(room, date, hours, await blockingBookings(room.id, date)),
+    hours: duration / 60,
+    durationMinutes: duration,
+    attendees,
+    slots: computeSlots(room, date, duration, await busyFor(room, date), undefined, { attendees }),
   });
 });
 
 // POST /api/booking/quote — price preview (same maths as checkout)
 const quoteBody = z.object({
   roomId: z.string(),
-  hours: z.number().int().positive(),
+  hours: z.number().int().positive().default(1),
+  attendees: z.number().int().min(1).max(500).default(1),
   addons: z.array(z.string()).max(10).default([]),
 });
 booking.post("/quote", async (req, res) => {
   const parsed = quoteBody.safeParse(req.body);
   if (!parsed.success)
     return res.status(400).json({ error: "Invalid request" });
-  const room = await getRoom(parsed.data.roomId);
+  const room = await findResource(parsed.data.roomId);
   if (!room) return res.status(404).json({ error: "Unknown room" });
   res.json(
-    quote(room, parsed.data.hours, await resolveAddons(room.id, parsed.data.addons)),
+    quote(
+      room,
+      durationFor(room, parsed.data.hours),
+      await resolveAddons(room.id, parsed.data.addons),
+      Math.min(room.seats, parsed.data.attendees),
+    ),
   );
 });
 
@@ -93,7 +151,9 @@ const createBody = z.object({
   roomId: z.string().min(1),
   date: z.string(),
   startMinute: z.number().int().min(0).max(1440),
-  hours: z.number().int().positive(),
+  /** Rooms only (services have a fixed length) */
+  hours: z.number().int().positive().default(1),
+  attendees: z.number().int().min(1).max(500).default(1),
   addons: z.array(z.string()).max(10).default([]),
   name: z.string().trim().min(2).max(120),
   email: z.email().max(200),
@@ -102,7 +162,7 @@ const createBody = z.object({
   agree: z.literal(true),
 });
 
-function newReference(): string {
+export function newReference(): string {
   return "KM-" + randomBytes(4).toString("hex").toUpperCase().slice(0, 6);
 }
 
@@ -118,25 +178,28 @@ booking.post("/", async (req, res, next) => {
         });
     }
     const b = parsed.data;
-    const room = await getRoom(b.roomId);
+    const room = await findResource(b.roomId);
     if (!room) return res.status(404).json({ error: "Unknown room" });
 
-    const check = validateRequest(room, b.date, b.startMinute, b.hours);
+    const duration = durationFor(room, b.hours);
+    const check = validateRequest(room, b.date, b.startMinute, duration, undefined, {
+      attendees: b.attendees,
+    });
     if (!check.ok) return res.status(422).json({ error: check.error });
 
-    const addons = await resolveAddons(room.id, b.addons);
-    const q = quote(room, b.hours, addons);
+    const addons = room.kind === "service" ? [] : await resolveAddons(room.id, b.addons);
+    const q = quote(room, duration, addons, b.attendees);
+    // Free / price-on-request services are confirmed straight away (no payment).
+    const free = q.amountDueCents === 0;
     const holdExpiresAt = new Date(Date.now() + config.holdMinutes * 60_000);
     const id = randomUUID();
-    const endMinute = b.startMinute + b.hours * 60;
+    const endMinute = b.startMinute + duration;
 
-    // Atomic: lock this room+day, re-check the slot and insert the hold in one transaction.
+    // Atomic: lock the room/service (and a room it occupies) for the day, re-check, insert.
     const created = await tx(async (c) => {
-      await lockRoomDay(c, room.id, b.date);
-      const clash = (await blockingBookings(room.id, b.date, c)).some(
-        (x) => b.startMinute < x.endMinute && x.startMinute < endMinute,
-      );
-      if (clash) return null;
+      await lockBooking(c, room, b.date);
+      const busy = await busyFor(room, b.date, c);
+      if (seatsFree(room, b.startMinute, endMinute, busy) < b.attendees) return null;
       await insertBooking(c, {
         id,
         reference: newReference(),
@@ -144,7 +207,7 @@ booking.post("/", async (req, res, next) => {
         date: b.date,
         startMinute: b.startMinute,
         endMinute,
-        hours: b.hours,
+        hours: duration / 60,
         addons: addons.map((a) => a.id),
         name: b.name,
         email: b.email.toLowerCase(),
@@ -153,8 +216,10 @@ booking.post("/", async (req, res, next) => {
         subtotalCents: q.subtotalCents,
         amountDueCents: q.amountDueCents,
         currency: q.currency,
-        provider: config.paymentsMode,
-        holdExpiresAt,
+        provider: free ? "free" : config.paymentsMode,
+        holdExpiresAt: free ? null : holdExpiresAt,
+        status: free ? "confirmed" : "pending_payment",
+        attendees: b.attendees,
       });
       return (await getBooking(id, c))!;
     });
@@ -165,6 +230,15 @@ booking.post("/", async (req, res, next) => {
           error: "Sorry — that time was just taken. Please pick another slot.",
         });
 
+    if (free) {
+      kickMailer();
+      return res.status(201).json({
+        bookingId: created.id,
+        reference: created.reference,
+        checkoutUrl: `${config.frontendUrl}/booking/success/?booking=${created.id}`,
+        free: true,
+      });
+    }
     try {
       const checkout = await createCheckout(created, room, q, holdExpiresAt);
       await setPaymentSession(created.id, checkout.sessionId);
@@ -204,18 +278,20 @@ async function publicBooking(b: Booking) {
     id: b.id,
     reference: b.reference,
     status: b.status,
-    room: room ? { id: room.id, name: room.name, image: room.image } : null,
+    room: room ? { id: room.id, kind: room.kind, name: room.name, image: room.image } : null,
     date: b.date,
     start: formatMinute(b.startMinute),
     end: formatMinute(b.endMinute),
     hours: b.hours,
+    durationMinutes: b.endMinute - b.startMinute,
+    attendees: b.attendees,
     addons: b.addons,
     name: b.customerName,
     email: b.customerEmail,
     subtotalCents: b.subtotalCents,
-    amountPaidCents: b.status === "confirmed" ? b.amountDueCents : 0,
+    amountPaidCents: b.status === "confirmed" || b.paidAt ? b.amountDueCents : 0,
     balanceDueCents:
-      b.subtotalCents - (b.status === "confirmed" ? b.amountDueCents : 0),
+      b.subtotalCents - (b.status === "confirmed" || b.paidAt ? b.amountDueCents : 0),
     currency: b.currency,
   };
 }

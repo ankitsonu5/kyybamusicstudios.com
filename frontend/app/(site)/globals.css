@@ -11,3 +11,34 @@ html .bk-date.is-selected .bk-date-day {
 html[data-theme="dark"] {
   color-scheme: dark;
 }
+
+/* Site forms (contact, podcast booking popup) — see initSiteForms in components/legacy/theme.js. */
+html .kf { display: grid; gap: 18px; }
+html .kf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+html .kf-grid .kf-wide { grid-column: 1 / -1; }
+@media (max-width: 640px) { html .kf-grid { grid-template-columns: 1fr; } }
+html .kf label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--ink); }
+html .kf input, html .kf select, html .kf textarea {
+  width: 100%; box-sizing: border-box; padding: 12px 14px; font: inherit; font-size: 15px; font-weight: 400;
+  color: var(--ink); background: var(--bg); border: 1px solid var(--hair); border-radius: 8px;
+}
+html .kf textarea { min-height: 140px; resize: vertical; }
+html .kf input:focus-visible, html .kf select:focus-visible, html .kf textarea:focus-visible { outline: 2px solid var(--accent, #ef2a2a); outline-offset: 1px; }
+html .kf button[type="submit"] { justify-self: start; }
+html .kf button[disabled] { opacity: .6; cursor: progress; }
+html .kf-hp { position: absolute !important; left: -9999px !important; width: 1px; height: 1px; opacity: 0; }
+html .kf-status { margin: 0; font-size: 14px; color: var(--ink); opacity: .8; }
+html .kf-done { margin: 0; padding: 18px 0; font-size: 17px; line-height: 1.6; color: var(--ink); }
+html .kf-dialog {
+  width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; padding: 32px;
+  border: 1px solid rgba(255,255,255,.13); border-radius: 14px; background: #151515; color: #fff;
+  --ink: #fff; --bg: #090909; --hair: rgba(255,255,255,.18);
+}
+html .kf-dialog::backdrop { background: rgba(0,0,0,.7); }
+html .kf-dialog h2 { margin: 0 0 6px; font-size: 26px; }
+html .kf-dialog > p { margin: 0 0 20px; color: #aaa6a0; }
+html .kf-close { position: absolute; top: 12px; right: 14px; width: 36px; height: 36px; font-size: 26px; line-height: 1; color: #fff; background: none; border: 0; cursor: pointer; }
+html .kf-cta { display: grid; gap: 14px; justify-items: start; padding: 36px; border: 1px solid var(--hair); border-radius: 10px; background: var(--surface); }
+html .kf-cta h3 { margin: 0; font-size: 26px; }
+html .kf-cta p { margin: 0; color: var(--ink); opacity: .8; line-height: 1.6; }
+html .kf-meta { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; opacity: .7; }

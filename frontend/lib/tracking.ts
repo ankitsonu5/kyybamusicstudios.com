@@ -1,11 +1,21 @@
 // Ads / analytics tracking shared by the Next.js pages and the Monday Madness page.
 // GTM container + Meta Pixel carried over from WordPress; override with env vars.
 
-export const GTM_ID = process.env.NEXT_PUBLIC_GTM_ID ?? "GTM-N384RKMJ";
+/** Same GTM containers as the WordPress site (comma-separated in NEXT_PUBLIC_GTM_ID). */
+export const GTM_IDS = (
+  process.env.NEXT_PUBLIC_GTM_ID ?? "GTM-N384RKMJ,GTM-NJWN9M2K"
+)
+  .split(",")
+  .map((id) => id.trim())
+  .filter((id) => /^GTM-[A-Z0-9]+$/.test(id));
+export const GTM_ID = GTM_IDS[0] ?? "";
 export const META_PIXEL_ID =
   process.env.NEXT_PUBLIC_META_PIXEL_ID ?? "4444348665809206";
 /** Only production sends hits, so local testing never pollutes ad data. */
 export const TRACKING_ENABLED = process.env.NODE_ENV === "production";
+
+export const gtmNoscriptUrl = (id: string) =>
+  `https://www.googletagmanager.com/ns.html?id=${id}`;
 
 export const gtmSnippet = (id = GTM_ID) =>
   `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${id}');`;

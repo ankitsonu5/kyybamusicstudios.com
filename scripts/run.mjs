@@ -28,9 +28,12 @@ const children = [];
 let stopping = false;
 
 function run(name, dir, script, color) {
+  // Own process group, so shutdown stops npm *and* the server it started
+  // (npm does not pass SIGTERM on to its child; orphans would keep the port).
   const child = spawn(npm, ["run", script], {
     cwd: root + dir,
     env: process.env,
+    detached: process.platform !== "win32",
   });
   const tag = `\x1b[${color}m[${name}]\x1b[0m `;
   for (const stream of [child.stdout, child.stderr]) {
@@ -69,9 +72,23 @@ async function waitForApi() {
 function shutdown(code = 0) {
   if (stopping) return;
   stopping = true;
-  for (const c of children) if (c.exitCode === null) c.kill("SIGTERM");
-  setTimeout(() => process.exit(code), 1500).unref();
+  for (const c of children) killGroup(c, "SIGTERM");
+  setTimeout(() => {
+    for (const c of children) killGroup(c, "SIGKILL");
+    process.exit(code);
+  }, 4000).unref();
 }
+function killGroup(c, signal) {
+  try {
+    if (process.platform === "win32") c.kill(signal);
+    else process.kill(-c.pid, signal); // the whole group: npm, sh, node
+  } catch {
+    /* already gone */
+  }
+}
+process.on("exit", () => {
+  for (const c of children) killGroup(c, "SIGKILL");
+});
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 

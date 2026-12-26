@@ -1,7 +1,7 @@
 /** Shapes of the admin API (docs/ADMIN_API.md). */
 
 export type Role = "admin" | "editor";
-export type Permission = "content" | "bookings" | "settings" | "users" | "audit";
+export type Permission = "content" | "bookings" | "payments" | "settings" | "users" | "audit";
 export type Me = {
   user: { id: string; email: string; name: string; role: Role };
   csrfToken: string;

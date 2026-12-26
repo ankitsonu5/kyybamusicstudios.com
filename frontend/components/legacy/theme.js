@@ -6,6 +6,8 @@
 // Changes vs. the original:
 //  - initBook (old fake booking wizard) removed — real booking lives at /booking
 //  - initNewsletter posts to the Node backend instead of alert("placeholder")
+//  - initSiteForms / initPodcastPopup replace the Thryv contact form and the
+//    WordPress Popup Maker podcast form
 
 let globalsBound = false;
 
@@ -302,6 +304,101 @@ function initNewsletter() {
   });
 }
 
+// Site forms → POST /api/forms/<name>/ (stored as leads in the admin, studio is emailed).
+// Markup: <form data-kyyba-form="contact"> … <input name="website" hidden> (honeypot) …
+async function submitSiteForm(form) {
+  var name = form.getAttribute("data-kyyba-form");
+  var btn = form.querySelector("[type=submit]");
+  var status = form.querySelector("[data-form-status]");
+  var data = new FormData(form);
+  var website = String(data.get("website") || "");
+  data.delete("website");
+  var fields = {};
+  data.forEach(function (v, k) {
+    v = String(v).trim();
+    if (v) fields[k] = v;
+  });
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = "Sending…";
+  try {
+    var res = await fetch("/api/forms/" + encodeURIComponent(name) + "/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ page: location.pathname, fields: fields, website: website }),
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    var done = form.getAttribute("data-done") || "Thanks — we got your message and will get back to you shortly.";
+    form.innerHTML = '<p class="kf-done" role="status">' + done.replace(/</g, "&lt;") + "</p>";
+    if (window.dataLayer) window.dataLayer.push({ event: "form_submit", form_name: name });
+  } catch {
+    if (status) status.textContent = "Something went wrong — please try again, or call +1 404-623-5439.";
+    if (btn) btn.disabled = false;
+  }
+}
+function initSiteForms() {
+  document.querySelectorAll("form[data-kyyba-form]").forEach(function (form) {
+    if (form.dataset.bound) return;
+    form.dataset.bound = "1";
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (form.reportValidity && !form.reportValidity()) return;
+      submitSiteForm(form);
+    });
+  });
+}
+
+// "Book the Podcast Lounge" popup (was Popup Maker + Fluent Forms on WordPress),
+// opened by any .kms-open-booking link.
+var PODCAST_FORM =
+  '<form data-kyyba-form="podcast-booking" class="kf" data-done="Thanks! Your podcast session request is in — we’ll confirm availability shortly.">' +
+  '<div class="kf-grid">' +
+  '<label>Full Name<input name="name" required maxlength="120" autocomplete="name"></label>' +
+  '<label>Phone Number<input name="phone" type="tel" required maxlength="40" autocomplete="tel"></label>' +
+  '<label>Recording Format<select name="format" required><option value="">Select…</option><option>Audio only</option><option>Video podcast</option><option>Livestream</option><option>Not sure yet</option></select></label>' +
+  '<label>Session Duration<select name="duration" required><option value="">Select…</option><option>1 hour</option><option>2 hours</option><option>3 hours</option><option>4+ hours</option></select></label>' +
+  '<label>Email<input name="email" type="email" required maxlength="200" autocomplete="email"></label>' +
+  '<label>Podcast / Brand Name<input name="brand" maxlength="200"></label>' +
+  '<label>Preferred Date<input name="date" type="date"></label>' +
+  '<label>Number of Guests<input name="guests" type="number" min="1" max="20"></label>' +
+  "</div>" +
+  '<input name="website" tabindex="-1" autocomplete="off" class="kf-hp" aria-hidden="true">' +
+  '<button type="submit" class="btn btn-primary">Request my session</button>' +
+  '<p class="kf-status" data-form-status aria-live="polite"></p>' +
+  "</form>";
+function openPodcastPopup() {
+  var dlg = document.getElementById("kf-podcast");
+  if (!dlg) {
+    dlg = document.createElement("dialog");
+    dlg.id = "kf-podcast";
+    dlg.className = "kf-dialog";
+    dlg.setAttribute("aria-labelledby", "kf-podcast-title");
+    dlg.innerHTML =
+      '<button type="button" class="kf-close" aria-label="Close">×</button>' +
+      '<h2 id="kf-podcast-title">Book the Podcast Lounge</h2>' +
+      "<p>Tell us about your show and we’ll lock in your session.</p>" +
+      PODCAST_FORM;
+    dlg.querySelector(".kf-close").addEventListener("click", function () {
+      dlg.close();
+    });
+    dlg.addEventListener("click", function (e) {
+      if (e.target === dlg) dlg.close();
+    });
+    document.body.appendChild(dlg);
+    initSiteForms();
+  }
+  dlg.showModal();
+}
+function initPodcastPopup() {
+  document.querySelectorAll(".kms-open-booking").forEach(function (a) {
+    if (a.dataset.bound) return;
+    a.dataset.bound = "1";
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      openPodcastPopup();
+    });
+  });
+}
+
 /** Re-runnable per page; global (document/window) listeners bind once. */
 export function bootLegacyTheme() {
   initReveal();
@@ -312,6 +409,8 @@ export function bootLegacyTheme() {
   initJournalFilter();
   initNewsletter();
   initContact();
+  initSiteForms();
+  initPodcastPopup();
   if (!globalsBound) {
     globalsBound = true;
     initThemeToggle();

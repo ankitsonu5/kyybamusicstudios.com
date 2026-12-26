@@ -25,10 +25,10 @@ export default async function BookingPage() {
           <div className="wrap" style={{ padding: "88px var(--gutter) 32px" }}>
             <div className="eyebrow">Book a session</div>
             <h1 className="display-lg balance" style={{ marginTop: 18 }}>
-              Lock in your <span style={{ color: "var(--accent)" }}>room.</span>
+              Book your <span style={{ color: "var(--accent)" }}>session.</span>
             </h1>
             <p className="text-body" style={{ maxWidth: 620, marginTop: 18, fontSize: 17 }}>
-              Pick a space, choose a time that works, and pay securely online. Your room is confirmed the moment payment goes through.
+              Pick a room or a consultation, choose a time that works, and pay securely online. Your booking is confirmed the moment payment goes through (free sessions are confirmed right away).
             </p>
           </div>
         </section>

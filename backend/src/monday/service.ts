@@ -30,6 +30,7 @@ export const mondayStore = new BookingStore({
     ? async (client: PoolClient, input: ReserveInput) => {
         await lockRoomDay(client, config.mondayRoomId, input.date);
         const end = input.start + input.hours * 60;
+        // Studio bookings of the shared room + admin blocks (closures, holds).
         const clash = (await ownBlockingBookings(config.mondayRoomId, input.date, client)).some(
           (b) => input.start < b.endMinute && b.startMinute < end,
         );
@@ -43,13 +44,17 @@ export const mondayStore = new BookingStore({
 });
 
 /** Monday sessions occupy the shared room in the main booking system. */
-export async function mondayBlocks(date: string, q: Queryable = pool) {
-  const active = (await mondayStore.listActive(date, q)) as unknown as { start: number; hours: number }[];
-  return active.map((b) => ({ startMinute: b.start, endMinute: b.start + b.hours * 60 }));
+export async function mondayBlocks(date: string, q: Queryable = pool, excludeId?: string) {
+  const active = (await mondayStore.listActive(date, q)) as unknown as { id: string; start: number; hours: number }[];
+  return active
+    .filter((b) => b.id !== excludeId)
+    .map((b) => ({ startMinute: b.start, endMinute: b.start + b.hours * 60 }));
 }
 if (config.mondayRoomId) {
-  externalBlockers.push(async (roomId, date, q) =>
-    roomId === config.mondayRoomId ? mondayBlocks(date, q) : [],
+  externalBlockers.push(async (roomId, date, q, exclude) =>
+    roomId === config.mondayRoomId
+      ? mondayBlocks(date, q, exclude?.source === "monday" ? exclude.id : undefined)
+      : [],
   );
 }
 

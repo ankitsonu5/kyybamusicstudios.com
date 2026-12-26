@@ -1,7 +1,6 @@
 import { config } from "../config.ts";
 import type { Addon, Room } from "../db.ts";
 
-export const SLOT_STEP_MINUTES = 60;
 /** Minimum notice before a session can start */
 export const LEAD_MINUTES = 60;
 /** How far ahead customers can book */
@@ -48,41 +47,84 @@ export function formatMinute(m: number): string {
   return `${h12}:${mm} ${suffix}`;
 }
 
-const overlaps = (a0: number, a1: number, b0: number, b1: number) =>
+export const overlaps = (a0: number, a1: number, b0: number, b1: number) =>
   a0 < b1 && b0 < a1;
+
+/** 0 = Sunday … 6 = Saturday for a YYYY-MM-DD date. */
+export const weekday = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
+
+/** Services have a fixed length; rooms are booked by the hour. */
+export function durationFor(room: Room, hours: number): number {
+  return room.kind === "service" ? (room.durationMinutes ?? 60) : Math.round(hours * 60);
+}
+
+/** "2 hr" / "90 min" */
+export const durationLabel = (minutes: number) =>
+  minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`;
+
+/** Free / price on request: no online payment, confirmed straight away. */
+export const isFree = (room: Room) => room.kind === "service" && !room.priceCents;
+
+/**
+ * Something that makes a time busy. Without `attendees` it blocks the time
+ * completely (another booking of a room, a closure); with `attendees` it is a
+ * booking of the same group service and only uses up seats.
+ */
+export type Busy = { startMinute: number; endMinute: number; attendees?: number };
 
 export type Slot = {
   start: number;
   end: number;
   label: string;
   available: boolean;
+  /** Group services: seats still free at this time */
+  seatsLeft?: number;
 };
 
-/** All candidate start times for a room/date/duration, marked available or not. */
+/** Staff (admin) bookings: no lead time, no horizon, opening hours not enforced. */
+export type RuleOptions = { staff?: boolean };
+/** Staff can start sessions on any half hour. */
+export const STAFF_STEP_MINUTES = 30;
+const stepFor = (room: Room, opts: RuleOptions) =>
+  opts.staff ? Math.min(STAFF_STEP_MINUTES, room.slotStepMinutes) : room.slotStepMinutes;
+
+/** Seats free for [start, end) — 0 if anything blocks it outright. */
+export function seatsFree(room: Room, start: number, end: number, busy: Busy[]): number {
+  let used = 0;
+  for (const b of busy) {
+    if (!overlaps(start, end, b.startMinute, b.endMinute)) continue;
+    if (b.attendees === undefined) return 0;
+    used += b.attendees;
+  }
+  return Math.max(0, room.seats - used);
+}
+
+/** All candidate start times for a room/date/length, marked available or not. */
 export function computeSlots(
   room: Room,
   date: string,
-  hours: number,
-  blocking: { startMinute: number; endMinute: number }[],
+  durationMinutes: number,
+  busy: Busy[],
   now = studioNow(),
+  opts: RuleOptions & { attendees?: number } = {},
 ): Slot[] {
   const slots: Slot[] = [];
-  const len = hours * 60;
-  for (
-    let start = room.openMinute;
-    start + len <= room.closeMinute;
-    start += SLOT_STEP_MINUTES
-  ) {
-    const end = start + len;
-    const tooSoon = date === now.date && start < now.minute + LEAD_MINUTES;
-    const clash = blocking.some((b) =>
-      overlaps(start, end, b.startMinute, b.endMinute),
-    );
+  if (!opts.staff && !room.openDays.includes(weekday(date))) return slots;
+  const step = stepFor(room, opts);
+  const need = opts.attendees ?? 1;
+  const from = opts.staff ? Math.min(room.openMinute, 8 * 60) : room.openMinute;
+  const to = opts.staff ? 1440 : room.closeMinute;
+  for (let start = from; start + durationMinutes <= to; start += step) {
+    const end = start + durationMinutes;
+    const tooSoon =
+      !opts.staff && date === now.date && start < now.minute + LEAD_MINUTES;
+    const free = seatsFree(room, start, end, busy);
     slots.push({
       start,
       end,
       label: formatMinute(start),
-      available: !tooSoon && !clash,
+      available: !tooSoon && free >= need,
+      ...(room.seats > 1 ? { seatsLeft: free } : {}),
     });
   }
   return slots;
@@ -94,31 +136,56 @@ export function validateRequest(
   room: Room,
   date: string,
   startMinute: number,
-  hours: number,
+  durationMinutes: number,
   now = studioNow(),
+  opts: RuleOptions & { attendees?: number } = {},
 ): BookingCheck {
-  if (!room.active)
-    return { ok: false, error: "This room is not bookable right now." };
+  const what = room.kind === "service" ? "This service" : "This room";
+  if (!room.active && !opts.staff)
+    return { ok: false, error: `${what} is not bookable right now.` };
   if (!isValidDate(date)) return { ok: false, error: "Invalid date." };
   const ahead = daysBetween(now.date, date);
   if (ahead < 0) return { ok: false, error: "That date is in the past." };
-  if (ahead > MAX_DAYS_AHEAD)
+  if (ahead > MAX_DAYS_AHEAD && !opts.staff)
     return { ok: false, error: `Bookings open ${MAX_DAYS_AHEAD} days ahead.` };
-  if (
-    !Number.isInteger(hours) ||
-    hours < room.minHours ||
-    hours > room.maxHours
+  if (!Number.isInteger(startMinute) || !Number.isInteger(durationMinutes))
+    return { ok: false, error: "Invalid time." };
+  const attendees = opts.attendees ?? 1;
+  if (!Number.isInteger(attendees) || attendees < 1 || attendees > room.seats)
+    return {
+      ok: false,
+      error: room.seats > 1 ? `Up to ${room.seats} attendees per session.` : "One attendee per booking.",
+    };
+  if (room.kind === "service") {
+    if (durationMinutes !== room.durationMinutes && !opts.staff)
+      return { ok: false, error: `${room.name} is ${durationLabel(room.durationMinutes ?? 60)}.` };
+    if (opts.staff && (durationMinutes < 15 || durationMinutes % 15 !== 0))
+      return { ok: false, error: "Invalid length." };
+  } else if (opts.staff) {
+    if (durationMinutes < 30 || durationMinutes % 30 !== 0)
+      return { ok: false, error: "Sessions are booked in half hours." };
+  } else if (
+    durationMinutes % 60 !== 0 ||
+    durationMinutes < room.minHours * 60 ||
+    durationMinutes > room.maxHours * 60
   ) {
     return {
       ok: false,
       error: `${room.name} books for ${room.minHours}–${room.maxHours} hours.`,
     };
   }
-  if (startMinute % SLOT_STEP_MINUTES !== 0)
+  if (startMinute % stepFor(room, opts) !== 0)
     return { ok: false, error: "Invalid start time." };
+  if (opts.staff) {
+    if (startMinute < 0 || startMinute + durationMinutes > 1440)
+      return { ok: false, error: "A session has to end by midnight." };
+    return { ok: true };
+  }
+  if (!room.openDays.includes(weekday(date)))
+    return { ok: false, error: `${room.name} is not available on that day.` };
   if (
     startMinute < room.openMinute ||
-    startMinute + hours * 60 > room.closeMinute
+    startMinute + durationMinutes > room.closeMinute
   ) {
     return { ok: false, error: "That time is outside studio hours." };
   }
@@ -136,17 +203,36 @@ export type Quote = {
   currency: string;
 };
 
-/** Server-side price calculation — never trust prices sent by the browser. */
-export function quote(room: Room, hours: number, addons: Addon[]): Quote {
-  const lines = [
-    {
-      label: `${room.name} · ${hours} hr × $${(room.hourlyRateCents / 100).toFixed(2)}`,
-      amountCents: room.hourlyRateCents * hours,
-    },
-  ];
-  for (const a of addons) {
+/**
+ * Server-side price calculation — never trust prices sent by the browser.
+ * Rooms: hourly rate × hours (+ add-ons). Services: price per attendee.
+ */
+export function quote(
+  room: Room,
+  durationMinutes: number,
+  addons: Addon[],
+  attendees = 1,
+): Quote {
+  const hours = durationMinutes / 60;
+  const lines =
+    room.kind === "service"
+      ? [
+          {
+            label:
+              `${room.name} · ${durationLabel(durationMinutes)}` +
+              (attendees > 1 ? ` · ${attendees} × $${((room.priceCents ?? 0) / 100).toFixed(2)}` : ""),
+            amountCents: (room.priceCents ?? 0) * attendees,
+          },
+        ]
+      : [
+          {
+            label: `${room.name} · ${hours} hr × $${(room.hourlyRateCents / 100).toFixed(2)}`,
+            amountCents: Math.round(room.hourlyRateCents * hours),
+          },
+        ];
+  for (const a of room.kind === "service" ? [] : addons) {
     const amount =
-      a.pricing === "per_hour" ? a.priceCents * hours : a.priceCents;
+      a.pricing === "per_hour" ? Math.round(a.priceCents * hours) : a.priceCents;
     lines.push({
       label: a.pricing === "per_hour" ? `${a.name} · ${hours} hr` : a.name,
       amountCents: amount,

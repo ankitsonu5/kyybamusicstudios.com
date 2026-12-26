@@ -624,7 +624,11 @@ async function main() {
   console.log(`✓ assets: ${done} ok, ${failed} failed`);
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+// Helpers shared with sync-posts.mjs (which re-imports blog posts from live WordPress).
+export { ORIGIN, UA, MEDIA, assets, assetFile, cleanFragment, exists, fetchRetry, pool, queueAsset, relLinks, restAll, rewriteCssUrls, routeOf };
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });

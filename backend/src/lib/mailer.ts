@@ -11,12 +11,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "../config.ts";
 import { pool } from "../db.ts";
+import { orderedEntries } from "../cms/customers.ts";
 import {
   customerEmail,
+  formNotificationEmail,
   icsFile,
+  paymentLinkEmail,
+  reminderEmail,
   studioEmail,
   type ConfirmationInput,
   type Email,
+  type ReminderWording,
   type Wording,
 } from "../emails/confirmation.ts";
 
@@ -76,6 +81,8 @@ async function send(
   email: Email,
   extra: { ics?: string; replyTo?: string; tag: string },
 ) {
+  if (!smtpReady() && !previewMode())
+    throw new Error("SMTP_HOST is not set; email not sent");
   const info = await getTransport().sendMail({
     from: config.email.from,
     to,
@@ -197,32 +204,15 @@ async function runStudio() {
      WHERE r.id = b.room_id AND b.id IN (
        SELECT id FROM ${S}.bookings
        WHERE status = 'confirmed' AND email_sent_at IS NULL AND email_attempts < $1
-         AND updated_at > now() - interval '7 days'
+         AND NOT email_suppressed AND customer_email <> ''
+         AND COALESCE(email_requested_at, updated_at) > now() - interval '7 days'
          AND (email_claimed_at IS NULL OR email_claimed_at < now() - $2 * interval '1 millisecond')
        ORDER BY updated_at LIMIT 10 FOR UPDATE SKIP LOCKED)
      RETURNING b.*, r.name AS room_name`,
     [MAX_ATTEMPTS, RETRY_MS],
   );
   for (const r of rows) {
-    const paid = Number(r.amount_due_cents);
-    const input: ConfirmationInput = {
-      kind: "studio",
-      id: r.id,
-      reference: r.reference,
-      name: r.customer_name,
-      email: r.customer_email,
-      phone: r.customer_phone,
-      notes: r.notes,
-      title: r.room_name,
-      date: r.date,
-      startMinute: Number(r.start_minute),
-      endMinute: Number(r.end_minute),
-      hours: Number(r.hours),
-      paidCents: paid,
-      balanceCents: Number(r.subtotal_cents) - paid,
-      currency: r.currency,
-      bookingUrl: `${config.frontendUrl}/booking/success/?booking=${r.id}`,
-    };
+    const input = studioInput(r);
     try {
       await deliver(input);
       await pool.query(
@@ -254,24 +244,8 @@ async function runMonday() {
     [now, MAX_ATTEMPTS, RETRY_MS],
   );
   for (const r of rows) {
-    const reference = `MM-${String(r.id).slice(0, 8).toUpperCase()}`;
-    const input: ConfirmationInput = {
-      kind: "monday",
-      id: r.id,
-      reference,
-      name: r.name,
-      email: r.email,
-      notes: r.notes,
-      title: "Monday Madness",
-      date: r.date,
-      startMinute: Number(r.start),
-      endMinute: Number(r.start) + Number(r.hours) * 60,
-      hours: Number(r.hours),
-      paidCents: Number(r.amount),
-      balanceCents: 0,
-      currency: r.currency,
-      bookingUrl: `${config.frontendUrl}/monday-madness/?booking=${r.id}`,
-    };
+    const input = mondayInput(r);
+    const reference = input.reference;
     try {
       await deliver(input);
       await pool.query(
@@ -284,6 +258,180 @@ async function runMonday() {
         `[mail] Monday confirmation for ${reference} failed (attempt ${r.attempts}), will retry:`,
         (e as Error).message,
       );
+    }
+  }
+}
+
+type Row = Record<string, any>;
+/** A studio/service booking row (+ room_name) as email input. */
+function studioInput(r: Row): ConfirmationInput {
+  const paid = r.paid_at || r.status === "confirmed" ? Number(r.amount_due_cents) : 0;
+  return {
+    kind: "studio",
+    id: r.id,
+    reference: r.reference,
+    name: r.customer_name,
+    email: r.customer_email,
+    phone: r.customer_phone,
+    notes: r.notes,
+    title: r.room_name,
+    date: r.date,
+    startMinute: Number(r.start_minute),
+    endMinute: Number(r.end_minute),
+    hours: Number(r.hours),
+    attendees: Number(r.attendees ?? 1),
+    paidCents: paid,
+    balanceCents: Number(r.subtotal_cents) - paid,
+    currency: r.currency,
+    bookingUrl: `${config.frontendUrl}/booking/success/?booking=${r.id}`,
+  };
+}
+function mondayInput(r: Row): ConfirmationInput {
+  return {
+    kind: "monday",
+    id: r.id,
+    reference: `MM-${String(r.id).slice(0, 8).toUpperCase()}`,
+    name: r.name,
+    email: r.email,
+    notes: r.notes,
+    title: "Monday Madness",
+    date: r.date,
+    startMinute: Number(r.start),
+    endMinute: Number(r.start) + Number(r.hours) * 60,
+    hours: Number(r.hours),
+    paidCents: Number(r.amount),
+    balanceCents: 0,
+    currency: r.currency,
+    bookingUrl: `${config.frontendUrl}/monday-madness/?booking=${r.id}`,
+  };
+}
+
+// ── reminders (~24 h before a confirmed session; once) ──────────────────────
+export const DEFAULT_REMINDERS: ReminderWording & { enabled: boolean; hoursBefore: number } = {
+  enabled: true,
+  hoursBefore: 24,
+  subject: "Reminder: {room}, {date} at {time}",
+  intro:
+    "Hi {name},\n\nThis is a friendly reminder of your booking at KYYBA Music Studios. We're looking forward to seeing you.",
+};
+export type ReminderSettings = typeof DEFAULT_REMINDERS;
+
+export async function reminderSettings(): Promise<ReminderSettings> {
+  try {
+    const { rows } = await pool.query(
+      `SELECT value FROM ${config.contentSchema}.settings WHERE key = 'booking-reminders'`,
+    );
+    return { ...DEFAULT_REMINDERS, ...((rows[0]?.value as Partial<ReminderSettings>) ?? {}) };
+  } catch {
+    return DEFAULT_REMINDERS;
+  }
+}
+
+const REMINDER_ATTEMPTS = 5;
+async function runReminders() {
+  const set = await reminderSettings();
+  if (!set.enabled) return;
+  const due = await pool.query(
+    `SELECT * FROM (
+       SELECT 'studio' AS source, b.id, b.created_at,
+         (b.date + make_interval(mins => b.start_minute)) AT TIME ZONE $1 AS starts_at
+       FROM ${S}.bookings b WHERE b.status = 'confirmed' AND b.customer_email <> ''
+       UNION ALL
+       SELECT 'monday', m.id, to_timestamp(m.created_at / 1000.0),
+         (m.date + make_interval(mins => m.start)) AT TIME ZONE $1
+       FROM ${M}.bookings m WHERE m.status = 'confirmed'
+     ) x
+     WHERE starts_at > now() AND starts_at <= now() + $2 * interval '1 hour'
+       AND created_at < now() - interval '2 hours'
+       AND NOT EXISTS (SELECT 1 FROM ${S}.booking_meta bm WHERE bm.source = x.source AND bm.booking_id = x.id
+         AND (bm.reminder_sent_at IS NOT NULL OR bm.outcome IS NOT NULL OR bm.reminder_attempts >= $3))
+     ORDER BY starts_at LIMIT 20`,
+    [config.timezone, set.hoursBefore, REMINDER_ATTEMPTS],
+  );
+  for (const d of due.rows) {
+    // Claim it (atomic per row: several backend processes never send it twice).
+    const claim = await pool.query(
+      `INSERT INTO ${S}.booking_meta AS bm (source, booking_id, reminder_claimed_at, reminder_attempts) VALUES ($1, $2, now(), 1)
+       ON CONFLICT (source, booking_id) DO UPDATE SET reminder_claimed_at = now(), reminder_attempts = bm.reminder_attempts + 1
+       WHERE bm.reminder_sent_at IS NULL AND bm.reminder_attempts < $3
+         AND (bm.reminder_claimed_at IS NULL OR bm.reminder_claimed_at < now() - $4 * interval '1 millisecond')
+       RETURNING bm.reminder_attempts`,
+      [d.source, d.id, REMINDER_ATTEMPTS, RETRY_MS],
+    );
+    if (!claim.rowCount) continue;
+    try {
+      const input =
+        d.source === "studio"
+          ? studioInput(
+              (
+                await pool.query(
+                  `SELECT b.*, r.name AS room_name FROM ${S}.bookings b JOIN ${S}.rooms r ON r.id = b.room_id WHERE b.id = $1`,
+                  [d.id],
+                )
+              ).rows[0],
+            )
+          : mondayInput((await pool.query(`SELECT * FROM ${M}.bookings WHERE id = $1`, [d.id])).rows[0]);
+      await send(input.email, reminderEmail(input, set), { ics: icsFile(input), tag: `${input.kind}-reminder` });
+      await pool.query(`UPDATE ${S}.booking_meta SET reminder_sent_at = now() WHERE source = $1 AND booking_id = $2`, [
+        d.source,
+        d.id,
+      ]);
+      console.log(`[mail] reminder sent for ${input.reference}`);
+    } catch (e) {
+      console.error(`[mail] reminder for ${d.source}:${d.id} failed, will retry:`, (e as Error).message);
+    }
+  }
+}
+
+// ── payment link (staff booking paid online) ────────────────────────────────
+/** Sent right away; throws if it could not be sent (the admin shows the link to copy). */
+export async function sendPaymentLink(bookingId: string, checkoutUrl: string, expiresAt: Date) {
+  const r = (
+    await pool.query(
+      `SELECT b.*, r.name AS room_name FROM ${S}.bookings b JOIN ${S}.rooms r ON r.id = b.room_id WHERE b.id = $1`,
+      [bookingId],
+    )
+  ).rows[0];
+  const input = studioInput(r);
+  await send(input.email, paymentLinkEmail(input, checkoutUrl, Number(r.amount_due_cents), expiresAt), {
+    tag: "studio-payment-link",
+  });
+}
+
+// ── website form notifications (to the studio inbox) ────────────────────────
+/** Forms that are newsletter sign-ups: stored as leads, no email to the studio. */
+export const isNewsletterForm = (form: string) => /newsletter|subscribe|sign-?up|mailing/i.test(form);
+
+async function runForms() {
+  if (!config.email.notify) return;
+  const { rows } = await pool.query(
+    `UPDATE ${S}.form_submissions f SET notify_claimed_at = now(), notify_attempts = f.notify_attempts + 1
+     WHERE f.id IN (
+       SELECT id FROM ${S}.form_submissions
+       WHERE notify_pending AND notified_at IS NULL AND notify_attempts < $1 AND created_at > now() - interval '7 days'
+         AND (notify_claimed_at IS NULL OR notify_claimed_at < now() - $2 * interval '1 millisecond')
+       ORDER BY id LIMIT 10 FOR UPDATE SKIP LOCKED)
+     RETURNING f.*`,
+    [MAX_ATTEMPTS, RETRY_MS],
+  );
+  for (const r of rows) {
+    try {
+      await send(
+        config.email.notify,
+        formNotificationEmail({
+          id: Number(r.id),
+          form: r.form,
+          page: r.page,
+          data: Object.fromEntries(orderedEntries(r)),
+          name: r.name,
+          email: r.email,
+          adminUrl: `${config.frontendUrl}/admin/form-submissions/?id=${r.id}`,
+        }),
+        { replyTo: r.email || undefined, tag: "form" },
+      );
+      await pool.query(`UPDATE ${S}.form_submissions SET notified_at = now() WHERE id = $1`, [r.id]);
+    } catch (e) {
+      console.error(`[mail] form notification ${r.id} failed, will retry:`, (e as Error).message);
     }
   }
 }
@@ -304,6 +452,8 @@ async function run() {
       again = false;
       await runStudio();
       await runMonday();
+      await runForms();
+      await runReminders();
     } while (again);
   } catch (e) {
     console.error("[mail] queue error:", (e as Error).message);
@@ -324,6 +474,10 @@ export async function migrateMailer() {
     ALTER TABLE ${S}.bookings ADD COLUMN IF NOT EXISTS email_attempts integer NOT NULL DEFAULT 0;
     ALTER TABLE ${M}.notification_outbox ADD COLUMN IF NOT EXISTS claimed_at bigint;
     ALTER TABLE ${M}.notification_outbox ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+    ALTER TABLE ${S}.form_submissions ADD COLUMN IF NOT EXISTS notify_pending boolean NOT NULL DEFAULT false;
+    ALTER TABLE ${S}.form_submissions ADD COLUMN IF NOT EXISTS notified_at timestamptz;
+    ALTER TABLE ${S}.form_submissions ADD COLUMN IF NOT EXISTS notify_claimed_at timestamptz;
+    ALTER TABLE ${S}.form_submissions ADD COLUMN IF NOT EXISTS notify_attempts integer NOT NULL DEFAULT 0;
   `);
 }
 

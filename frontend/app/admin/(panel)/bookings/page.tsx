@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CalendarRange, Plus } from "lucide-react";
 import { RequirePermission } from "@/components/admin/AdminShell";
 import { Badge, Empty, ErrorNote, PageTitle, Pager, Spinner } from "@/components/admin/ui";
 import { qs } from "@/lib/admin/client";
@@ -10,10 +11,10 @@ import { pageCount, type BookingRow, type BookingSource, type Paged } from "@/li
 import { useParamState, useSyncQuery } from "@/lib/admin/url-state";
 
 const SOURCES: { key: BookingSource; label: string }[] = [
-  { key: "studio", label: "Studio" },
+  { key: "studio", label: "Studio & services" },
   { key: "monday", label: "Monday Madness" },
 ];
-const STATUSES = ["confirmed", "pending_payment", "payment_review", "cancelled", "expired"];
+const STATUSES = ["confirmed", "completed", "no_show", "pending_payment", "payment_review", "cancelled", "expired"];
 
 export default function BookingsPage() {
   return (
@@ -41,7 +42,20 @@ function Bookings() {
   };
   return (
     <>
-      <PageTitle title="Bookings" description="Paid and pending bookings from the website. Refunds are made in Stripe." />
+      <PageTitle
+        title="Bookings"
+        description="Studio rooms, services and Monday Madness — online and staff bookings. Open a booking to reschedule, refund, add notes or mark it completed."
+        actions={
+          <>
+            <Link href="/admin/calendar/" className="btn-secondary">
+              <CalendarRange className="size-4" aria-hidden /> Calendar
+            </Link>
+            <Link href="/admin/bookings/new/" className="btn-primary">
+              <Plus className="size-4" aria-hidden /> New booking
+            </Link>
+          </>
+        }
+      />
       <div role="tablist" aria-label="Booking type" className="mb-4 inline-flex gap-1 rounded-lg bg-surface-2 p-1">
         {SOURCES.map((s) => (
           <button

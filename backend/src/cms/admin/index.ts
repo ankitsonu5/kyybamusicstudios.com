@@ -7,6 +7,7 @@ import { authRoutes } from "./auth.ts";
 import { contentRoutes } from "./content.ts";
 import { mediaRoutes } from "./media.ts";
 import { adminOnlyRoutes } from "./users.ts";
+import { scheduleRoutes } from "./schedule.ts";
 
 export const cmsAdmin = Router();
 cmsAdmin.use((_req, res, next) => {
@@ -22,6 +23,7 @@ cmsAdmin.use("/auth", authRoutes);
 cmsAdmin.use(requireAuth);
 cmsAdmin.use(contentRoutes);
 cmsAdmin.use(mediaRoutes);
+cmsAdmin.use(scheduleRoutes);
 cmsAdmin.use(adminOnlyRoutes);
 cmsAdmin.use((_req, res) => {
   res.status(404).json({ error: "Not found" });

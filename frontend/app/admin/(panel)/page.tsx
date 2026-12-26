@@ -5,8 +5,9 @@ import { useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { RequirePermission, useCan, useMe } from "@/components/admin/AdminShell";
 import { Badge, Button, ErrorNote, PageTitle, Panel, Spinner, useToast } from "@/components/admin/ui";
+import { TodayPanel } from "@/components/admin/TodayPanel";
 import { errorText, post } from "@/lib/admin/client";
-import { formatDate, formatDay } from "@/lib/admin/format";
+import { formatDate } from "@/lib/admin/format";
 import { useResource } from "@/lib/admin/hooks";
 import type { Dashboard } from "@/lib/admin/types";
 
@@ -71,6 +72,7 @@ function DashboardScreen() {
         ))}
       </div>
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        {can("bookings") && <TodayPanel />}
         <Panel
           title="Recently edited posts"
           actions={
@@ -98,42 +100,9 @@ function DashboardScreen() {
             </ul>
           )}
         </Panel>
-        {can("bookings") && (
-          <Panel
-            title="Upcoming bookings"
-            actions={
-              <Link href="/admin/bookings/" className="text-sm">
-                All bookings
-              </Link>
-            }
-          >
-            {data.upcomingBookings.length === 0 ? (
-              <p className="text-sm text-ink-muted">No upcoming bookings.</p>
-            ) : (
-              <ul className="divide-y divide-line text-sm">
-                {data.upcomingBookings.map((b) => (
-                  <li key={`${b.source}-${b.id}`} className="flex items-center justify-between gap-3 py-2">
-                    <Link href={`/admin/bookings/${b.source}/${b.id}/`} className="min-w-0 font-medium text-ink">
-                      <span className="block truncate">{b.name}</span>
-                      <span className="text-xs font-normal text-ink-muted">
-                        {b.source === "monday" ? "Monday Madness" : b.room} · {b.reference}
-                      </span>
-                    </Link>
-                    <span className="flex shrink-0 flex-col items-end gap-1 text-xs text-ink-muted">
-                      <span>
-                        {formatDay(b.date)} · {b.startTime}
-                      </span>
-                      <Badge value={b.status} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Panel>
-        )}
         <Panel
           title="Recent activity"
-          className={can("bookings") ? "lg:col-span-2" : ""}
+          className=""
           actions={
             can("audit") && (
               <Link href="/admin/audit/" className="text-sm">

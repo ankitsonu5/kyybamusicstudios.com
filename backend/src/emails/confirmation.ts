@@ -26,6 +26,8 @@ export type ConfirmationInput = {
   startMinute: number;
   endMinute: number;
   hours: number;
+  /** Group services: number of attendees booked */
+  attendees?: number;
   paidCents: number;
   balanceCents: number;
   currency: string;
@@ -199,14 +201,22 @@ ${esc(config.studio.name)} · ${esc(config.studio.address)}<br>
 </table></td></tr></table></body></html>`;
 }
 
+const lengthLabel = (b: ConfirmationInput) => {
+  const min = b.endMinute - b.startMinute;
+  return min % 60 === 0 ? `${min / 60} hr` : `${min} min`;
+};
+/** Nothing to pay (free / price-on-request service). */
+const isFreeBooking = (b: ConfirmationInput) => b.paidCents === 0 && b.balanceCents === 0;
+
 function detailItems(b: ConfirmationInput): [string, string][] {
   const items: [string, string][] = [
     ["Booking reference", b.reference],
-    [b.kind === "monday" ? "Session" : "Room", b.title],
+    [b.kind === "monday" ? "Session" : "Booking", b.title],
     ["Date", longDate(b.date)],
-    ["Time (Atlanta)", `${timeRange(b)} (${b.hours} hr)`],
-    ["Paid", money(b.paidCents, b.currency)],
+    ["Time (Atlanta)", `${timeRange(b)} (${lengthLabel(b)})`],
   ];
+  if (b.attendees && b.attendees > 1) items.push(["Attendees", String(b.attendees)]);
+  items.push(isFreeBooking(b) ? ["Price", "No payment needed"] : ["Paid", money(b.paidCents, b.currency)]);
   if (b.balanceCents > 0)
     items.push([
       "Balance due at the studio",
@@ -217,7 +227,11 @@ function detailItems(b: ConfirmationInput): [string, string][] {
 }
 
 // ── Customer email ──────────────────────────────────────────────────────────
+/** Default intro for bookings that needed no payment (the saved intro talks about payment). */
+const FREE_INTRO = "Hi {name},\n\nThanks for booking with KYYBA Music Studios. Your {room} booking is confirmed.";
+
 export function customerEmail(b: ConfirmationInput, w: Wording): Email {
+  if (isFreeBooking(b) && /payment|paid/i.test(w.intro)) w = { ...w, intro: FREE_INTRO };
   const tips = w.beforeYouCome
     .split("\n")
     .map((t) => t.trim())
@@ -268,9 +282,9 @@ export function studioEmail(b: ConfirmationInput): Email {
   const subject = `New booking: ${what}, ${longDate(b.date)} ${formatMinute(b.startMinute)} (${b.reference})`;
   const html = layout(
     `${b.name} · ${longDate(b.date)} ${timeRange(b)}`,
-    `<h1 style="margin:0 0 18px;font-size:22px;">New paid booking</h1>
+    `<h1 style="margin:0 0 18px;font-size:22px;">${isFreeBooking(b) ? "New booking" : "New paid booking"}</h1>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px;">${rows(items)}</table>
-<p style="margin:0;font-size:14px;color:#6b6b63;">The customer was sent a confirmation with a calendar invite. Refunds and payment details: Stripe Dashboard.</p>`,
+<p style="margin:0;font-size:14px;color:#6b6b63;">The customer was sent a confirmation with a calendar invite. Booking details, refunds and notes: admin → Bookings.</p>`,
   );
   const text = [
     "New paid booking",
@@ -278,4 +292,112 @@ export function studioEmail(b: ConfirmationInput): Email {
     ...items.map(([k, v]) => `${k}: ${v}`),
   ].join("\n");
   return { subject, html, text };
+}
+
+// ── Reminder (~24 h before) ─────────────────────────────────────────────────
+export type ReminderWording = { subject: string; intro: string };
+
+export function reminderEmail(b: ConfirmationInput, w: ReminderWording): Email {
+  const maps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${config.studio.name}, ${config.studio.address}`)}`;
+  const items = detailItems(b).filter(([k]) => k !== "Paid" && k !== "Price");
+  const html = layout(
+    `${longDate(b.date)}, ${timeRange(b)} · Ref ${b.reference}`,
+    `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.2;color:${INK};">See you soon</h1>
+${paragraphs(fill(w.intro, b))}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 22px;">${rows(items)}</table>
+<div style="margin:0 0 14px;">${button(googleCalendarUrl(b), "Add to Google Calendar", true)}${button(maps, "Get directions", false)}</div>
+<p style="margin:0 0 22px;font-size:14px;color:#6b6b63;">Need to change something? Call us at <a href="tel:${config.studio.tel}" style="color:${INK};">${esc(config.studio.phone)}</a> and give your booking reference.</p>`,
+  );
+  const text = [
+    "See you soon",
+    "",
+    fill(w.intro, b).trim(),
+    "",
+    ...items.map(([k, v]) => `${k}: ${v}`),
+    "",
+    `Add to Google Calendar: ${googleCalendarUrl(b)}`,
+    `Need to change something? Call ${config.studio.phone}.`,
+  ].join("\n");
+  return { subject: fill(w.subject, b).replace(/[\r\n]+/g, " "), html, text };
+}
+
+// ── Payment link (booking made by staff, paid online) ───────────────────────
+export function paymentLinkEmail(b: ConfirmationInput, url: string, amountCents: number, expiresAt: Date): Email {
+  const until = expiresAt.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const items = detailItems(b).filter(([k]) => k !== "Paid" && k !== "Price");
+  items.push(["Amount", money(amountCents, b.currency)]);
+  const html = layout(
+    `Complete your booking ${b.reference}`,
+    `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.2;color:${INK};">Complete your booking</h1>
+${paragraphs(`Hi ${b.name.split(/\s+/)[0] || b.name},\n\nWe've reserved ${b.title} for you. Please pay securely online to confirm it — the time is held until ${until} (Atlanta time).`)}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 22px;">${rows(items)}</table>
+<div style="margin:0 0 14px;">${button(url, `Pay ${money(amountCents, b.currency)} securely`, true)}</div>
+<p style="margin:0 0 22px;font-size:14px;color:#6b6b63;">Payments are processed by Stripe. You'll get a confirmation with a calendar invite once it's paid.</p>`,
+  );
+  const text = [
+    "Complete your booking",
+    "",
+    `We've reserved ${b.title} for you. Pay online to confirm it (held until ${until}, Atlanta time):`,
+    url,
+    "",
+    ...items.map(([k, v]) => `${k}: ${v}`),
+  ].join("\n");
+  return { subject: `Complete your booking: ${b.title}, ${longDate(b.date)} (${b.reference})`, html, text };
+}
+
+// ── Website form → studio inbox ─────────────────────────────────────────────
+/** Readable names of the website's forms and fields (others: "your-email" → "Your email"). */
+export const FORM_LABELS: Record<string, string> = {
+  contact: "Contact",
+  "podcast-booking": "Podcast booking",
+};
+export const FIELD_LABELS: Record<string, string> = {
+  name: "Name",
+  email: "Email",
+  phone: "Phone",
+  topic: "Topic",
+  message: "Message",
+  format: "Format",
+  duration: "Duration",
+  brand: "Brand / show",
+  date: "Preferred date",
+  guests: "Guests",
+};
+const humanize = (k: string) => {
+  const t = k.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+  return t ? t[0]!.toUpperCase() + t.slice(1).toLowerCase() : k;
+};
+export const formLabel = (form: string) => FORM_LABELS[form] ?? humanize(form);
+export const fieldLabel = (key: string) => FIELD_LABELS[key.toLowerCase()] ?? humanize(key);
+
+export function formNotificationEmail(f: {
+  id: number;
+  form: string;
+  page: string;
+  data: Record<string, unknown>;
+  name: string;
+  email: string;
+  adminUrl: string;
+}): Email {
+  const items: [string, string][] = Object.entries(f.data ?? {}).map(([k, v]) => [
+    fieldLabel(k),
+    Array.isArray(v) ? v.join(", ") : String(v ?? ""),
+  ]);
+  const from = f.name || f.email || "someone";
+  const html = layout(
+    `${formLabel(f.form)} from ${from}`,
+    `<h1 style="margin:0 0 18px;font-size:22px;">New ${esc(formLabel(f.form).toLowerCase())} message</h1>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px;">${rows([...items, ["Sent from", f.page || "—"]])}</table>
+<p style="margin:0 0 10px;">${button(f.adminUrl, "Open in admin (Leads)", true)}</p>
+<p style="margin:0;font-size:14px;color:#6b6b63;">${f.email ? "Reply to this email to answer the sender directly." : "The sender left no email address."}</p>`,
+  );
+  const text = [
+    `New ${formLabel(f.form)} message`,
+    "",
+    ...items.map(([k, v]) => `${k}: ${v}`),
+    `Sent from: ${f.page || "—"}`,
+    "",
+    `Admin: ${f.adminUrl}`,
+  ].join("\n");
+  return { subject: `${formLabel(f.form)}: ${from}`.replace(/[\r\n]+/g, " ").slice(0, 200), html, text };
 }

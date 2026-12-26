@@ -205,3 +205,19 @@ export async function allowMondayCancel(): Promise<void> {
         CHECK (status IN ('creating','pending','confirmed','expired','payment_review','cancelled'))`);
   });
 }
+
+/** Settings keys added after the first release (booking reminders). Idempotent. */
+export async function allowBookingSettings(): Promise<void> {
+  await tx(async (c) => {
+    await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${C}:migrate`]);
+    const { rows } = await c.query(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+       WHERE conrelid = $1::regclass AND conname = 'settings_key_check'`,
+      [`${C}.settings`],
+    );
+    if (rows[0] && String(rows[0].def).includes("booking-reminders")) return;
+    await c.query(`ALTER TABLE ${C}.settings DROP CONSTRAINT IF EXISTS settings_key_check;
+      ALTER TABLE ${C}.settings ADD CONSTRAINT settings_key_check
+        CHECK (key IN ('site-layout','blog-settings','booking-emails','booking-reminders'))`);
+  });
+}

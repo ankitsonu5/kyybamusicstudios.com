@@ -48,8 +48,10 @@ excerpt are computed on read when `read_time` / `excerpt` are null (225 words pe
 - Login: generic error ("Email or password is incorrect"), lockout after 8 failures for 15 min (answered like a
   wrong password), IP rate limit. Passwords: min 12 chars, upper + lower + digit.
 - Roles → permissions (backend enforces; UI only hides controls):
-  - `editor`: `content` (posts, pages, categories, media, redirects, header/footer, blog settings)
-  - `admin`: `content` + `bookings` + `settings` (booking emails) + `users` + `audit`
+  - `editor`: `content` (posts, pages, categories, media, redirects, header/footer, blog settings) + `bookings`
+    (calendar, bookings, blocks, manual bookings at list price, reschedule, notes, customers, leads)
+  - `admin`: `content` + `bookings` + `payments` (refunds, prices, price overrides, new services) + `settings`
+    (booking emails, booking reminders) + `users` + `audit`
 - Every content write: one transaction; writes a revision (posts/pages/site-layout) and an audit row; after commit
   calls the frontend revalidate (fire-and-forget, logged on failure).
 
@@ -117,19 +119,25 @@ thumbnailUrl,sizes:{thumbnail?,card?,large?:{filename,width,height,url}},created
 - `GET /settings/site-layout` → `{header,footer,updatedAt}`; `PUT` (content)
 - `GET /settings/blog-settings` → `{metaTitle,metaDescription,postsPerPage,ctaHeading}`; `PUT` (content)
 - `GET /settings/booking-emails` → `{studio:{subject,heading,intro,beforeYouCome,signOff},monday:{…}}`; `PUT` (settings)
+- `GET /settings/booking-reminders` → `{enabled,hoursBefore,subject,intro}`; `PUT` (settings)
 
-### Bookings (admin)
+### Bookings (permission `bookings`; refunds and prices need `payments`)
+
+The calendar, blocks, manual bookings, reschedule, outcome, refunds, notes, rooms & services, customers, leads
+and reminders are documented in [`BOOKINGS.md`](BOOKINGS.md#admin-api-apiadmin-session-cookie--csrf-see-admin_apimd-for-conventions).
 
 - `GET /bookings?source=studio|monday&status=&from=YYYY-MM-DD&to=&q=&page&pageSize` → list of
   `BookingRow = {source,id,reference,status,date,startTime,endTime,hours,room,name,email,phone,total,currency,paidAt,createdAt}`
   — `total` / `payment.amountPaid` are in **cents**; `startTime`/`endTime` are `"HH:MM"` (studio local time); `date` is `YYYY-MM-DD`.
-  `status` is one of `pending_payment | confirmed | cancelled | expired | payment_review` (Monday `creating`/`pending` → `pending_payment`;
+  `status` is one of `pending_payment | confirmed | completed | no_show | cancelled | expired | payment_review` (Monday `creating`/`pending` → `pending_payment`;
   a studio hold past its expiry shows as `expired`). Default order: newest date first; `sort=date` = oldest first.
   Monday rows: `reference` = `MM-<first 8 of id>`, `room` = "Monday Madness", `phone` = "".
-- `GET /bookings/:source/:id` → BookingRow + `{notes,addons,payment:{provider,sessionId,amountPaid}, emailSentAt}` (`addons`: add-on names)
-- `POST /bookings/:source/:id/cancel` → BookingRow (frees the slot; no refund is made — refunds are done in Stripe). 400 if already cancelled/expired.
+- `GET /bookings/:source/:id` → BookingRow + `{notes,addons,payment:{provider,sessionId,amountPaid}, emailSentAt,
+  roomId,kind,attendees,origin,staffNotes,refunds,refunded,refundable,reminderSentAt,outcomeAt,balanceDue}` (`addons`: add-on names)
+- `POST /bookings/:source/:id/cancel` → BookingRow (frees the slot and expires an open Stripe checkout; it does not refund — use
+  `POST /bookings/:source/:id/refund`). 400 if already cancelled/expired.
   (The Monday ledger's status check is widened at startup to allow `cancelled`.)
-- `GET /form-submissions?q=&page` → list of `{id,form,page,data,createdAt}`
+- `GET /form-submissions?q=&page` → list of `{id,form,page,data,createdAt}` (raw; the admin's **Leads** screen uses `GET /leads`)
 
 ### Users (admin)
 

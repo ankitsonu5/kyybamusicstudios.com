@@ -13,11 +13,13 @@ const ABSOLUTE_MS = 12 * 3600_000;
 const IDLE_MS = 2 * 3600_000;
 
 export type Role = "admin" | "editor";
+// bookings = calendar, bookings, customers, leads (front desk);
+// payments = refunds, prices/rates and price overrides (admin only).
 export type Permission =
-  "content" | "bookings" | "settings" | "users" | "audit";
+  "content" | "bookings" | "payments" | "settings" | "users" | "audit";
 const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
-  editor: ["content"],
-  admin: ["content", "bookings", "settings", "users", "audit"],
+  editor: ["content", "bookings"],
+  admin: ["content", "bookings", "payments", "settings", "users", "audit"],
 };
 export const permissionsFor = (role: Role): Permission[] =>
   ROLE_PERMISSIONS[role] ?? [];

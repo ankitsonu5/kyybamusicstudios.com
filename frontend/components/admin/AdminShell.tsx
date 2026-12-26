@@ -4,8 +4,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
+  BellRing,
   BookOpen,
+  Building2,
   CalendarDays,
+  CalendarRange,
+  Contact,
   ExternalLink,
   FileText,
   FolderTree,
@@ -56,13 +60,17 @@ const NAV: { title: string; items: NavItem[] }[] = [
       { href: "/admin/site/header-footer/", label: "Header & footer", icon: LayoutTemplate, perm: "content" },
       { href: "/admin/site/blog/", label: "Blog page", icon: Newspaper, perm: "content" },
       { href: "/admin/site/booking-emails/", label: "Booking emails", icon: Mail, perm: "settings" },
+      { href: "/admin/site/booking-reminders/", label: "Booking reminders", icon: BellRing, perm: "settings" },
     ],
   },
   {
     title: "Bookings",
     items: [
+      { href: "/admin/calendar/", label: "Calendar", icon: CalendarRange, perm: "bookings" },
       { href: "/admin/bookings/", label: "Bookings", icon: CalendarDays, perm: "bookings" },
-      { href: "/admin/form-submissions/", label: "Form submissions", icon: Inbox, perm: "bookings" },
+      { href: "/admin/customers/", label: "Customers", icon: Contact, perm: "bookings" },
+      { href: "/admin/form-submissions/", label: "Leads", icon: Inbox, perm: "bookings" },
+      { href: "/admin/rooms/", label: "Rooms & services", icon: Building2, perm: "bookings" },
     ],
   },
   {

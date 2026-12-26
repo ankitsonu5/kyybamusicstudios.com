@@ -62,6 +62,9 @@ const nextConfig: NextConfig = {
       { source: "/wp-admin/:path*", destination: "/", permanent: false },
       { source: "/wp-login.php", destination: "/", permanent: false },
       { source: "/home/", destination: "/", permanent: true },
+      // Old Thryv booking page → our booking. Its ?room=a|b|event query is kept
+      // and understood by the booking wizard.
+      { source: "/book/", destination: "/booking/", permanent: true },
       // Rank Math sitemaps that Google Search Console already knows about.
       {
         source: "/sitemap_index.xml",

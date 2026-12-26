@@ -81,10 +81,12 @@ Architecture, tables and every endpoint: [`docs/ADMIN_API.md`](docs/ADMIN_API.md
 | Content → **Pages** | Page builder: add, reorder, hide, duplicate and delete sections (hero, text, image + text, cards, stats, steps, gallery, video, FAQ, call to action) with a live preview; original WordPress blocks are edited in place (click text or images). SEO fields, JSON-LD schema, duplicate, version history. See [docs/PAGE_SECTIONS.md](docs/PAGE_SECTIONS.md) |
 | Content → **Categories**, **Media library**, **Redirects** | Category names/URLs/SEO; image uploads (auto WebP in 3 sizes, alt text required, “used in” check before delete); old URL → new URL (301/302) — changing a published post's URL adds one automatically |
 | Site → **Header & footer**, **Blog page**, **Booking emails** | Menu/footer HTML; `/blog/` title, description, posts per page; confirmation email wording |
-| Bookings → **Bookings**, **Form submissions** | Studio + Monday Madness bookings (details, cancel — refunds are done in Stripe); website form messages |
+| Bookings → **Calendar**, **Bookings**, **Customers**, **Leads**, **Rooms & services** | One calendar for rooms, services and Monday Madness (day/week/month, blocked time); booking actions (reschedule, cancel, refund, completed/no-show, notes, resend confirmation); manual bookings with offline payment or a Stripe payment link; customer CRM + CSV; website form leads with status + CSV; prices, hours, lengths and seats. See [docs/BOOKINGS.md](docs/BOOKINGS.md) |
+| Site → **Booking reminders** | the reminder email sent before each session (on/off, how many hours before, wording) |
 | Admin → **Users & roles**, **Activity log** | Accounts (Admin / Editor); who changed what |
 
-Roles: **Editor** = all content; **Admin** = also bookings, booking emails, users and the activity log.
+Roles: **Editor** = all content + bookings (no refunds or price changes); **Admin** = also refunds/prices, booking
+emails and reminders, users and the activity log.
 Security: scrypt passwords, HttpOnly session cookie (12 h, 2 h idle), CSRF token on every change, lockout after
 repeated failed logins, password reset by email. **Admins can only be created with `npm run create-admin`** (in
 `backend/`) or by a logged-in admin — there is no public sign-up screen.
@@ -113,9 +115,12 @@ URLs + redirects, refreshed every 5 s) to answer unknown URLs with a real 404 an
 
 ## Booking + payments
 
-New page: **`/booking/`** (4 steps: Space → Date & time → Details → Review & pay). The existing `/book/` page
-(Thryv embed) is untouched; point the "Book Now" buttons at `/booking/` in the admin (Site → Header & footer) when ready.
-Old `/book/?room=a|b|event` links map onto `/booking/?room=...`.
+Our own booking system replaces Thryv: **`/booking/`** (4 steps: Space → Date & time → Details → Review & pay)
+for the 3 studio rooms and the 7 consultation/session services. Deep links: `/booking/?room=a-room|b-room|event-space`
+and `/booking/?service=<slug>` (aliases `a`, `studio-a`, `b`, `podcast`, `event`, `event-loft`, `consultation`).
+Free services confirm without payment; group services take several attendees per slot. Staff manage everything
+in the admin (calendar, bookings, customers, leads, rooms & services, reminders). Full reference — data model,
+locking, emails, roles, API: **[docs/BOOKINGS.md](docs/BOOKINGS.md)**.
 
 Flow:
 1. Browser → `POST /api/booking` → backend validates, **re-calculates the price server-side**, and inserts a
@@ -127,11 +132,12 @@ Flow:
 
 ### Rooms & prices
 
-Seeded from `backend/src/catalog.ts`, then stored in the database.
+Seeded from `backend/src/catalog.ts` on first start, then stored in the database and edited in **Admin → Rooms &
+services** (prices: admins only).
 
-> ⚠️ **Prices are placeholders.** The WordPress site says "Pricing on request". Current values come from the old
-> theme's booking wizard (A Room $85/hr, 4 hr min; engineer +$35/hr) plus guesses for B Room ($60/hr) and Event
-> Space ($150/hr). **Confirm real rates and opening hours (10 AM–midnight assumed) before launch.**
+Seeded rates: A Room $125/hr (3 hr min), B Room $135/hr (2 hr min), Event Space $200/hr. Rooms are open daily
+10 AM–midnight, services Mon–Sat 10 AM–8 PM. Services and their prices are listed in
+[docs/BOOKINGS.md](docs/BOOKINGS.md#what-can-be-booked).
 
 Update via API (no redeploy needed):
 
@@ -147,15 +153,15 @@ Deposit vs. full payment: `DEPOSIT_PERCENT` (100 = pay in full).
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/booking/config` | rooms, add-ons, rules |
-| GET | `/api/booking/availability?room=&date=&hours=` | start-time slots |
+| GET | `/api/booking/config` | rooms, services, aliases, add-ons, rules |
+| GET | `/api/booking/availability?room=&date=&hours=&attendees=` | start-time slots (`service=` also accepted) |
 | POST | `/api/booking/quote` | price preview |
-| POST | `/api/booking` | create booking + checkout session |
+| POST | `/api/booking` | create booking + checkout session (free services: confirmed directly) |
 | GET | `/api/booking/:id` | status (success page) |
 | POST | `/api/webhooks/stripe` | Stripe events |
-| POST | `/api/forms/:form` | contact/newsletter submissions |
+| POST | `/api/forms/:form` | contact/podcast/newsletter submissions (emailed to `STUDIO_NOTIFY_EMAIL`, except newsletter) |
 | GET | `/api/admin/bookings`, `/api/admin/submissions`, `/api/admin/rooms` | Bearer `ADMIN_TOKEN` |
-| POST | `/api/admin/bookings/:id/cancel` | cancel (refund from Stripe dashboard) |
+| POST | `/api/admin/bookings/:id/cancel` | cancel (legacy token API; refunds are in the admin panel) |
 | PATCH | `/api/admin/rooms/:id` | edit room price/hours/etc. |
 
 Database: PostgreSQL (`pg`), schema `booking` (`DATABASE_URL`, `DATABASE_SCHEMA`). Tables are created at startup.

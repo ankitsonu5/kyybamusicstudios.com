@@ -17,7 +17,15 @@ import {
 import s from "./booking.module.css";
 
 const STEPS = ["Space", "Date & time", "Your details", "Review & pay"] as const;
+const SERVICE_STEPS = ["Session", "Date & time", "Your details", "Review"] as const;
 const DATE_STRIP_DAYS = 14;
+
+/** "1 hr 30 min" style label for a length in minutes. */
+function lengthLabel(minutes: number) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h ? `${h} hr` : "", m ? `${m} min` : ""].filter(Boolean).join(" ");
+}
 
 type Details = {
   name: string;
@@ -53,6 +61,7 @@ export function BookingWizard() {
   const [roomId, setRoomId] = useState<string>("");
   const [date, setDate] = useState<string>("");
   const [hours, setHours] = useState(0);
+  const [attendees, setAttendees] = useState(1);
   const [start, setStart] = useState<number | null>(null);
   const [addons, setAddons] = useState<string[]>([]);
   const [details, setDetails] = useState<Details>({
@@ -77,19 +86,20 @@ export function BookingWizard() {
       .config()
       .then((c) => {
         setConfig(c);
-        // Support /booking/?room=a-room (also maps the old /book/?room=a|b|event links)
-        const q = params.get("room");
-        const alias: Record<string, string> = {
-          a: "a-room",
-          b: "b-room",
-          event: "event-space",
-        };
-        const initial =
-          c.rooms.find((r) => r.id === (alias[q ?? ""] ?? q)) ?? c.rooms[0];
+        // Deep links: /booking/?room=a-room, ?service=artist-strategy, plus the
+        // old short names (?room=a|b|event|podcast|consultation…) from config.aliases.
+        const q = (params.get("service") ?? params.get("room") ?? "").toLowerCase();
+        const all = [...c.rooms, ...(c.services ?? [])];
+        const linked = q
+          ? all.find((r) => r.id === (c.aliases?.[q] ?? q))
+          : undefined;
+        const initial = linked ?? c.rooms[0];
         if (initial) {
           setRoomId(initial.id);
           setHours(initial.minHours);
         }
+        // A valid deep link skips "choose your space" and goes straight to the date.
+        if (linked) setStep(1);
         setDate(c.today);
       })
       .catch(() =>
@@ -99,23 +109,32 @@ export function BookingWizard() {
       );
   }, [params]);
 
-  const room: Room | undefined = config?.rooms.find((r) => r.id === roomId);
+  const room: Room | undefined = config
+    ? [...config.rooms, ...(config.services ?? [])].find((r) => r.id === roomId)
+    : undefined;
+  const isService = room?.kind === "service";
+  // Session length in minutes: fixed for services, chosen hours for rooms.
+  const minutes = room ? (isService ? (room.durationMinutes ?? 60) : hours * 60) : 0;
+  const free = !!room?.free;
   const roomAddons = useMemo(
     () =>
-      (config?.addons ?? []).filter(
-        (a) => a.rooms.length === 0 || a.rooms.includes(roomId),
-      ),
-    [config, roomId],
+      isService
+        ? []
+        : (config?.addons ?? []).filter(
+            (a) => a.rooms.length === 0 || a.rooms.includes(roomId),
+          ),
+    [config, roomId, isService],
   );
 
-  // Fetch availability whenever room/date/duration change
-  const slotKey = room && date && hours ? `${room.id}|${date}|${hours}|${slotsVersion}` : "";
+  // Fetch availability whenever room/date/duration/attendees change
+  const slotKey =
+    room && date && hours ? `${room.id}|${date}|${hours}|${attendees}|${slotsVersion}` : "";
   useEffect(() => {
     if (!slotKey) return;
-    const [rid, d, h] = slotKey.split("|");
+    const [rid, d, h, n] = slotKey.split("|");
     let cancelled = false;
     api
-      .availability(rid, d, Number(h))
+      .availability(rid, d, Number(h), Number(n))
       .then((r) => {
         if (cancelled) return;
         setSlotResult({ key: slotKey, slots: r.slots });
@@ -130,14 +149,24 @@ export function BookingWizard() {
   const slotsError = slotResult.key === slotKey ? (slotResult.error ?? "") : "";
 
   // Price preview (the server recalculates — this is display only)
-  const quote = useMemo(() => {
+  const quote = (() => {
     if (!room || !config) return null;
-    const lines = [
-      {
-        label: `${room.name} · ${hours} hr`,
-        cents: room.hourlyRateCents * hours,
-      },
-    ];
+    const lines =
+      room.kind === "service"
+        ? [
+            {
+              label:
+                `${room.name} · ${lengthLabel(room.durationMinutes ?? 60)}` +
+                (attendees > 1 ? ` · ${attendees} people` : ""),
+              cents: (room.priceCents ?? 0) * attendees,
+            },
+          ]
+        : [
+            {
+              label: `${room.name} · ${hours} hr`,
+              cents: room.hourlyRateCents * hours,
+            },
+          ];
     for (const a of roomAddons.filter((x) => addons.includes(x.id))) {
       lines.push({
         label: a.pricing === "per_hour" ? `${a.name} · ${hours} hr` : a.name,
@@ -147,7 +176,7 @@ export function BookingWizard() {
     const subtotal = lines.reduce((t, l) => t + l.cents, 0);
     const due = Math.round((subtotal * config.depositPercent) / 100);
     return { lines, subtotal, due };
-  }, [room, config, hours, addons, roomAddons]);
+  })();
 
   if (loadError) return <p className={s.error}>{loadError}</p>;
   if (!config || !room)
@@ -164,6 +193,8 @@ export function BookingWizard() {
   function selectRoom(r: Room) {
     setRoomId(r.id);
     setHours((h) => Math.min(r.maxHours, Math.max(r.minHours, h)));
+    setAttendees((n) => Math.min(r.seats, Math.max(1, n)));
+    setStart(null);
     setAddons((list) =>
       list.filter((id) =>
         config!.addons.find(
@@ -185,11 +216,18 @@ export function BookingWizard() {
         date,
         startMinute: start,
         hours,
-        addons,
+        attendees,
+        addons: isService ? [] : addons,
         ...details,
       });
-      if (quote && config)
-        trackBeginCheckout({ id: res.bookingId, name: room.name, category: "studio", valueCents: quote.due, currency: config.currency });
+      if (quote && config && !res.free)
+        trackBeginCheckout({
+          id: res.bookingId,
+          name: room.name,
+          category: isService ? "service" : "studio",
+          valueCents: quote.due,
+          currency: config.currency,
+        });
       window.location.assign(res.checkoutUrl);
     } catch (e) {
       setSubmitting(false);
@@ -210,6 +248,10 @@ export function BookingWizard() {
   );
   const lastDate = addDays(config.today, config.maxDaysAhead);
   const cancelled = params.get("cancelled");
+  const steps = isService ? SERVICE_STEPS : STEPS;
+  const services = config.services ?? [];
+  const openDay = (d: string) =>
+    room.openDays.includes(new Date(d + "T12:00:00Z").getUTCDay());
 
   return (
     <div className={s.layout}>
@@ -222,7 +264,7 @@ export function BookingWizard() {
         )}
 
         <div className="bk-stepper" role="list">
-          {STEPS.map((label, i) => (
+          {steps.map((label, i) => (
             <div key={label} style={{ display: "contents" }}>
               {i > 0 && (
                 <span className={`bk-line${i <= step ? " is-done" : ""}`} />
@@ -273,6 +315,39 @@ export function BookingWizard() {
                 </button>
               ))}
             </div>
+            {services.length > 0 && (
+              <>
+                <h2 className={s.h2}>Or book a consultation / session</h2>
+                <div className={s.rooms}>
+                  {services.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className={`bk-room${r.id === roomId ? " is-selected" : ""}`}
+                      onClick={() => selectRoom(r)}
+                      aria-pressed={r.id === roomId}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={r.image} alt="" className={s.roomImg} />
+                      <span className={s.roomText}>
+                        <span className={s.roomName}>{r.name}</span>
+                        <span className="text-muted">{r.description || r.subtitle}</span>
+                        <span className={`mono ${s.roomMeta}`}>
+                          {r.free
+                            ? "Free"
+                            : `${money(r.priceCents ?? 0, config.currency)}${r.seats > 1 ? " per person" : ""}`}{" "}
+                          · {lengthLabel(r.durationMinutes ?? 60)}
+                          {r.seats > 1 ? ` · group (up to ${r.seats})` : ""}
+                        </span>
+                      </span>
+                      <span className="bk-room-radio">
+                        <Check />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
         )}
 
@@ -289,6 +364,9 @@ export function BookingWizard() {
                     type="button"
                     className={`bk-date${wd === 0 || wd === 6 ? " is-weekend" : ""}${d === date ? " is-selected" : ""}`}
                     onClick={() => setDate(d)}
+                    disabled={!openDay(d)}
+                    style={openDay(d) ? undefined : { opacity: 0.35, cursor: "not-allowed" }}
+                    title={openDay(d) ? undefined : "Closed"}
                   >
                     <span className="bk-date-day mono">
                       {prettyDate(d, { weekday: "short" })}
@@ -310,6 +388,38 @@ export function BookingWizard() {
               />
             </div>
 
+            {isService ? (
+              <>
+                <h2 className={s.h2}>Session</h2>
+                <p className="text-muted">
+                  {room.name} · {lengthLabel(minutes)} ·{" "}
+                  {free
+                    ? "free"
+                    : `${money(room.priceCents ?? 0, config.currency)}${room.seats > 1 ? " per person" : ""}`}
+                </p>
+                {room.seats > 1 && (
+                  <div className="field">
+                    <label htmlFor="bk-attendees">
+                      How many people? · {attendees}{" "}
+                      <span className="text-muted">(group session, up to {room.seats})</span>
+                    </label>
+                    <input
+                      id="bk-attendees"
+                      type="number"
+                      min={1}
+                      max={room.seats}
+                      value={attendees}
+                      onChange={(e) =>
+                        setAttendees(
+                          Math.min(room.seats, Math.max(1, Math.round(Number(e.target.value) || 1))),
+                        )
+                      }
+                    />
+                  </div>
+                )}
+              </>
+            ) : (
+            <>
             <h2 className={s.h2}>How long?</h2>
             <div className="field">
               <label htmlFor="bk-hours">
@@ -326,6 +436,8 @@ export function BookingWizard() {
                 className={s.range}
               />
             </div>
+            </>
+            )}
 
             <h2 className={s.h2}>
               Start time ·{" "}
@@ -341,8 +453,11 @@ export function BookingWizard() {
             )}
             {slots && slots.every((x) => !x.available) && (
               <p className="text-muted">
-                No {hours}-hour openings on this day. Try another date or a
-                shorter session.
+                {!openDay(date)
+                  ? `${room.name} isn't available on this day. Please pick another date.`
+                  : isService
+                    ? `No openings${attendees > 1 ? ` for ${attendees} people` : ""} on this day. Try another date.`
+                    : `No ${hours}-hour openings on this day. Try another date or a shorter session.`}
               </p>
             )}
             {slots && (
@@ -356,6 +471,9 @@ export function BookingWizard() {
                     onClick={() => setStart(x.start)}
                   >
                     {x.label}
+                    {room.seats > 1 && x.available && x.seatsLeft !== undefined && (
+                      <span className="text-muted"> · {x.seatsLeft} left</span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -415,7 +533,11 @@ export function BookingWizard() {
                 <textarea
                   id="notes"
                   rows={4}
-                  placeholder="Artist name, what you're recording, gear needs, guest count…"
+                  placeholder={
+                    isService
+                      ? "Artist name, links, and what you'd like to cover…"
+                      : "Artist name, what you're recording, gear needs, guest count…"
+                  }
                   value={details.notes}
                   onChange={(e) =>
                     setDetails({ ...details, notes: e.target.value })
@@ -465,10 +587,16 @@ export function BookingWizard() {
         {/* ── Step 4: Review & pay */}
         {step === 3 && quote && (
           <section className={s.panel}>
-            <h2 className={s.h2}>Review & pay</h2>
+            <h2 className={s.h2}>{free ? "Review & confirm" : "Review & pay"}</h2>
             <dl className={s.review}>
-              <dt>Space</dt>
+              <dt>{isService ? "Session" : "Space"}</dt>
               <dd>{room.name}</dd>
+              {attendees > 1 && (
+                <>
+                  <dt>People</dt>
+                  <dd>{attendees}</dd>
+                </>
+              )}
               <dt>When</dt>
               <dd>
                 {prettyDate(date, {
@@ -477,7 +605,7 @@ export function BookingWizard() {
                   day: "numeric",
                   year: "numeric",
                 })}{" "}
-                · {formatMinute(start!)} – {formatMinute(start! + hours * 60)}
+                · {formatMinute(start!)} – {formatMinute(start! + minutes)}
               </dd>
               <dt>Name</dt>
               <dd>{details.name}</dd>
@@ -500,8 +628,10 @@ export function BookingWizard() {
               />
               <span>
                 I agree to the studio booking terms. Times are in Atlanta time (
-                {config.timezone.replace("_", " ")}). Your slot is held for 30
-                minutes while you complete payment.
+                {config.timezone.replace("_", " ")}).
+                {free
+                  ? " No payment is needed — your booking is confirmed straight away."
+                  : " Your slot is held for 30 minutes while you complete payment."}
               </span>
             </label>
             {submitError && (
@@ -538,9 +668,13 @@ export function BookingWizard() {
               onClick={pay}
             >
               <span>
-                {submitting
-                  ? "Redirecting to secure payment…"
-                  : `Pay ${quote ? money(quote.due, config.currency) : ""} securely`}
+                {free
+                  ? submitting
+                    ? "Confirming…"
+                    : "Confirm booking"
+                  : submitting
+                    ? "Redirecting to secure payment…"
+                    : `Pay ${quote ? money(quote.due, config.currency) : ""} securely`}
               </span>
             </button>
           )}
@@ -568,13 +702,27 @@ export function BookingWizard() {
             <dt>Time</dt>
             <dd>
               {start !== null
-                ? `${formatMinute(start)} – ${formatMinute(start + hours * 60)}`
+                ? `${formatMinute(start)} – ${formatMinute(start + minutes)}`
                 : "—"}
             </dd>
             <dt>Duration</dt>
-            <dd>{hours} hr</dd>
+            <dd>{lengthLabel(minutes)}</dd>
+            {attendees > 1 && (
+              <>
+                <dt>People</dt>
+                <dd>{attendees}</dd>
+              </>
+            )}
           </dl>
-          {quote && (
+          {quote && free && (
+            <div className={s.totals}>
+              <div className={`${s.line} ${s.total}`}>
+                <span>Total</span>
+                <span className="mono">Free</span>
+              </div>
+            </div>
+          )}
+          {quote && !free && (
             <div className={s.totals}>
               {quote.lines.map((l) => (
                 <div key={l.label} className={s.line}>
@@ -600,10 +748,12 @@ export function BookingWizard() {
               )}
             </div>
           )}
-          <p className={s.secure}>
-            🔒 Payments are processed securely by Stripe. We never see your card
-            details.
-          </p>
+          {!free && (
+            <p className={s.secure}>
+              🔒 Payments are processed securely by Stripe. We never see your card
+              details.
+            </p>
+          )}
         </div>
       </aside>
     </div>

@@ -43,7 +43,7 @@ export function BookingResult() {
       trackPurchase({
         id: booking.id,
         name: booking.room?.name ?? "Studio booking",
-        category: "studio",
+        category: booking.room?.kind === "service" ? "service" : "studio",
         valueCents: booking.amountPaidCents,
         currency: booking.currency,
       });
@@ -74,14 +74,20 @@ export function BookingResult() {
       </h1>
       <div className={s.resultCard}>
         <dl className={s.review} style={{ margin: 0 }}>
-          <dt>Space</dt>
+          <dt>{booking.room?.kind === "service" ? "Booking" : "Space"}</dt>
           <dd>{booking.room?.name}</dd>
+          {booking.attendees > 1 && (
+            <>
+              <dt>Attendees</dt>
+              <dd>{booking.attendees}</dd>
+            </>
+          )}
           <dt>When</dt>
           <dd>
             {prettyDate(booking.date, { weekday: "long", month: "long", day: "numeric", year: "numeric" })} · {booking.start} – {booking.end}
           </dd>
-          <dt>Paid</dt>
-          <dd>{money(booking.amountPaidCents, booking.currency)}</dd>
+          <dt>{booking.subtotalCents === 0 ? "Price" : "Paid"}</dt>
+          <dd>{booking.subtotalCents === 0 ? "No payment needed" : money(booking.amountPaidCents, booking.currency)}</dd>
           {booking.balanceDueCents > 0 && (
             <>
               <dt>Balance due</dt>
