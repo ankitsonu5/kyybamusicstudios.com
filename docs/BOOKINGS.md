@@ -90,7 +90,7 @@ Monday Madness keeps its own ledger (schema `monday`). The admin reads it throug
   hours.
 - **Reschedule notice:** optional. Untick "Email the customer the new time" to skip it.
 - **Form notifications:**
-  - Every stored form submission is emailed to `STUDIO_NOTIFY_EMAIL`, except newsletter sign-ups.
+  - Every stored form submission is emailed to `FORMS_NOTIFY_EMAIL` (default `STUDIO_NOTIFY_EMAIL`), except newsletter sign-ups.
   - The email has the form name, the page and every field with readable labels. Reply-To is the submitter.
   - Bot submissions that fill the `website` honeypot get a 201 and are not stored.
 
@@ -169,6 +169,7 @@ No new variables are required.
 | Variable                                                        |                                                                                    |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `STUDIO_NOTIFY_EMAIL`                                           | studio inbox for booking copies and form notifications (set it in production)      |
+| `FORMS_NOTIFY_EMAIL` | inbox for website form messages (contact, podcast); empty = `STUDIO_NOTIFY_EMAIL` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | email delivery; must be set in production                                          |
 | `PAYMENTS_MODE`                                                 | `stripe` (live) or `mock` (local/tests: no Stripe calls)                           |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                    | unchanged. The key needs permission to create refunds and expire Checkout Sessions |

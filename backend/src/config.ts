@@ -71,6 +71,8 @@ export const config = {
     replyTo: env.MAIL_REPLY_TO ?? "",
     /** Studio inbox that gets a copy of every confirmed booking ("" = none). */
     notify: env.STUDIO_NOTIFY_EMAIL ?? "",
+    /** Inbox for website form messages (contact, podcast…); defaults to STUDIO_NOTIFY_EMAIL. */
+    formsNotify: env.FORMS_NOTIFY_EMAIL || env.STUDIO_NOTIFY_EMAIL || "",
   },
   studio: {
     name: "KYYBA Music Studios",

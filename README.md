@@ -159,7 +159,7 @@ Deposit vs. full payment: `DEPOSIT_PERCENT` (100 = pay in full).
 | POST | `/api/booking` | create booking + checkout session (free services: confirmed directly) |
 | GET | `/api/booking/:id` | status (success page) |
 | POST | `/api/webhooks/stripe` | Stripe events |
-| POST | `/api/forms/:form` | contact/podcast/newsletter submissions (emailed to `STUDIO_NOTIFY_EMAIL`, except newsletter) |
+| POST | `/api/forms/:form` | contact/podcast/newsletter submissions (emailed to `FORMS_NOTIFY_EMAIL`, default `STUDIO_NOTIFY_EMAIL`; not newsletter) |
 | GET | `/api/admin/bookings`, `/api/admin/submissions`, `/api/admin/rooms` | Bearer `ADMIN_TOKEN` |
 | POST | `/api/admin/bookings/:id/cancel` | cancel (legacy token API; refunds are in the admin panel) |
 | PATCH | `/api/admin/rooms/:id` | edit room price/hours/etc. |

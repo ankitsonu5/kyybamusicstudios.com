@@ -403,7 +403,7 @@ export async function sendPaymentLink(bookingId: string, checkoutUrl: string, ex
 export const isNewsletterForm = (form: string) => /newsletter|subscribe|sign-?up|mailing/i.test(form);
 
 async function runForms() {
-  if (!config.email.notify) return;
+  if (!config.email.formsNotify) return;
   const { rows } = await pool.query(
     `UPDATE ${S}.form_submissions f SET notify_claimed_at = now(), notify_attempts = f.notify_attempts + 1
      WHERE f.id IN (
@@ -417,7 +417,7 @@ async function runForms() {
   for (const r of rows) {
     try {
       await send(
-        config.email.notify,
+        config.email.formsNotify,
         formNotificationEmail({
           id: Number(r.id),
           form: r.form,
