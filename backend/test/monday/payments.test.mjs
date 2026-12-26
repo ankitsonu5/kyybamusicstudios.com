@@ -64,7 +64,7 @@ test('Checkout amount and return URLs come only from server booking rules', asyn
   const params = s.requests[0].params;
   assert.equal(result.total, 10000);
   assert.equal(params.line_items[0].price_data.unit_amount, 10000);
-  assert.deepEqual(params.payment_method_types, ['card']);
+  assert.deepEqual(params.allowed_payment_method_types, ['card']);
   assert.equal(params.adaptive_pricing.enabled, false);
   assert.equal(params.automatic_tax.enabled, false);
   assert.equal(params.allow_promotion_codes, false);

@@ -121,7 +121,7 @@ export function createPaymentService({ stripe, store, origin, liveMode, clock = 
     const amount = normalized.hours * 5000;
     const now = clock();
     const checkoutParams = {
-      mode: 'payment', payment_method_types: ['card'],
+      mode: 'payment', allowed_payment_method_types: ['card'],
       customer_email: normalized.email,
       client_reference_id: id, metadata: { booking_id: id },
       line_items: [{
